@@ -32,13 +32,17 @@ To provision an administrator, set `KRIKBUZZ_ADMIN_EMAIL` and `KRIKBUZZ_ADMIN_PA
 
 ## Live WebSocket API
 
-Connect to `/ws/matches/:id?since=<seq>` using the browser WebSocket protocol. The server sends the current match, then every persisted ball after `since` in sequence order, followed by a `ready` message. New balls and match snapshots are broadcast as they are recorded. Clients should reconnect with the last ball sequence they received; the web client retries with an increasing delay capped at 15 seconds.
+Connect to `/ws/matches/:id?since=<seq>` using the browser WebSocket protocol and offer the `krikbuzz` and `krikbuzz-token.<session-token>` subprotocols. The server sends the current match, then every persisted ball after `since` in sequence order, followed by a `ready` message. New balls, match snapshots, and chat messages are broadcast as they are recorded. Clients should reconnect with the last ball sequence they received; the web client retries with an increasing delay capped at 15 seconds.
 
 Messages are JSON objects with `type` values `match`, `ball`, `ready`, or `error`. A `ball` message contains the same ball fields as the HTTP ball feed. A `match` message contains the same match shape as `GET /api/matches`.
 
 ## Predictions API
 
-Prediction routes require a bearer session. `GET /api/predictions/:matchId` returns the signed-in fan's prediction for the current innings, their latest settled result, and the top ten leaderboard. `POST /api/predictions/:matchId` accepts `{ "innings": 1, "runsBucket": "150-199" }`. Each fan can submit one score-range prediction per innings. Correct ranges earn 10 points when the innings ends; the supported ranges are `under-100`, `100-149`, `150-199`, and `200-plus`.
+Prediction routes require a bearer session. `GET /api/predictions/:matchId` returns the signed-in fan's prediction for the current innings, their latest settled result, and the top ten leaderboard. `POST /api/predictions/:matchId` accepts `{ "inningsNo": 1, "runsBucket": "150-199" }`. Each fan can submit one score-range prediction per innings across repeated match loops. Picks close after 30 legal balls (five overs). Correct ranges earn 10 points when the innings ends; the supported ranges are `under-100`, `100-149`, `150-199`, and `200-plus`.
+
+## Fan chat API
+
+All chat routes require a bearer session. `GET /api/chat/:matchId` returns the latest 50 messages, `POST /api/chat/:matchId` accepts `{ "text": "..." }` with a 500-character limit, and `DELETE /api/chat/:matchId/:messageId` is available to admins for moderation. Chat additions and removals are broadcast over the match WebSocket.
 
 Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in MongoDB and expire after 14 days. Authenticated routes use server-side session and role middleware.
 
@@ -48,8 +52,8 @@ Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in Mong
 - [x] Live feed, ball sequencing, and scorecard (M2)
 - [x] WebSocket replay and fan-out (M3)
 - [x] Predictions and leaderboard (M4)
-- [ ] Fan chat and moderation (M5)
+- [x] Fan chat and moderation (M5)
 - [ ] AI commentary and match Q&A (M6)
 - [ ] Remaining product quality, deployment, and engineering docs (M7)
 
-The `demo` match is seeded on server startup and keeps generating a ball at least every three seconds. The client loads the initial match over HTTP, then receives the ball feed and score updates over WebSocket.
+The `demo` match is seeded on server startup and keeps generating a ball every two seconds. Ball history expires after seven days. The client loads the initial match over HTTP, then receives up to the latest 30 ball events and live score and chat updates over WebSocket.

@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import Match from '../models/Match.js';
 import Ball from '../models/Ball.js';
+import Session from '../models/Session.js';
 
 const clients = new Map();
 
@@ -26,27 +28,50 @@ export function publishMatch(match) {
   for (const client of sockets) send(client.socket, { type: 'match', match });
 }
 
+export function publishChat(matchId, payload) {
+  const sockets = clients.get(matchId);
+  if (!sockets) return;
+  for (const client of sockets) send(client.socket, payload);
+}
+
 function presentMatch(match) {
   const overs = `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
   const runRate = match.legalBalls ? Number((match.runs * 6 / match.legalBalls).toFixed(2)) : 0;
   return {
     id: match.id || String(match._id), homeTeam: match.homeTeam, awayTeam: match.awayTeam,
     battingTeam: match.battingTeam, bowlingTeam: match.bowlingTeam,
-    innings: match.innings, sequence: match.sequence,
+    innings: match.innings, inningsNo: match.inningsNo, sequence: match.sequence,
     score: { runs: match.runs, wickets: match.wickets, legalBalls: match.legalBalls, overs, runRate },
     previousInnings: match.previousInnings, status: match.status
   };
 }
 
 export function attachLiveUpdates(server, allowedOrigin) {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, handleProtocols: protocols => protocols.has('krikbuzz') ? 'krikbuzz' : false });
   server.on('upgrade', (request, socket, head) => {
+    void (async () => {
+      try {
     let url;
     try { url = new URL(request.url, 'http://localhost'); }
     catch { socket.destroy(); return; }
     const match = url.pathname.match(/^\/ws\/matches\/([a-zA-Z0-9_-]+)$/);
     if (!match || (request.headers.origin && request.headers.origin !== allowedOrigin)) {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const protocols = (request.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
+    const tokenProtocol = protocols.find(value => value.startsWith('krikbuzz-token.'));
+    if (!protocols.includes('krikbuzz') || !tokenProtocol) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const token = tokenProtocol.slice('krikbuzz-token.'.length);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const session = await Session.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select('_id');
+    if (!session) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
     }
@@ -60,6 +85,11 @@ export function attachLiveUpdates(server, allowedOrigin) {
     wss.handleUpgrade(request, socket, head, ws => {
       wss.emit('connection', ws, { matchId: match[1], since });
     });
+      } catch (error) {
+        console.error('WebSocket upgrade failed:', error.message);
+        socket.destroy();
+      }
+    })();
   });
 
   wss.on('connection', async (socket, { matchId, since }) => {

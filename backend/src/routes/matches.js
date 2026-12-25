@@ -14,6 +14,7 @@ function presentMatch(match) {
     battingTeam: match.battingTeam,
     bowlingTeam: match.bowlingTeam,
     innings: match.innings,
+    inningsNo: match.inningsNo,
     sequence: match.sequence,
     score: { runs: match.runs, wickets: match.wickets, legalBalls: match.legalBalls, overs, runRate },
     previousInnings: match.previousInnings,

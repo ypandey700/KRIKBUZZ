@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const inningsSchema = new mongoose.Schema({
   innings: { type: Number, default: 1 },
+  inningsNo: { type: Number, default: 1 },
   battingTeam: { type: String, default: 'India' },
   runs: { type: Number, default: 0 },
   wickets: { type: Number, default: 0 },
@@ -15,6 +16,7 @@ const matchSchema = new mongoose.Schema({
   battingTeam: { type: String, required: true },
   bowlingTeam: { type: String, required: true },
   innings: { type: Number, default: 1 },
+  inningsNo: { type: Number, default: 1 },
   sequence: { type: Number, default: 0 },
   runs: { type: Number, default: 0 },
   wickets: { type: Number, default: 0 },

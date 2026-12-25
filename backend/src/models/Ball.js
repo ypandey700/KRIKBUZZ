@@ -16,5 +16,6 @@ const ballSchema = new mongoose.Schema({
 }, { timestamps: true, versionKey: false });
 
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
+ballSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 });
 
 export default mongoose.model('Ball', ballSchema);

@@ -20,6 +20,10 @@ export default function App() {
   const [predictionData, setPredictionData] = useState(null);
   const [predictionBusy, setPredictionBusy] = useState(false);
   const [predictionError, setPredictionError] = useState('');
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatText, setChatText] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatError, setChatError] = useState('');
   const lastSeq = useRef(0);
 
   useEffect(() => {
@@ -45,9 +49,12 @@ export default function App() {
         if (!response.ok) throw new Error('Live match data is not available yet.');
         const data = await response.json();
         if (!active) return;
-        setMatch(data.matches.find(item => item.id === 'demo') || null);
+        const demo = data.matches.find(item => item.id === 'demo') || null;
+        setMatch(demo);
+        if (!lastSeq.current && demo) lastSeq.current = Math.max(0, demo.sequence - 30);
         const wsUrl = `${API.replace(/^http/, 'ws')}/ws/matches/demo?since=${lastSeq.current}`;
-        socket = new WebSocket(wsUrl);
+        const token = localStorage.getItem('krikbuzz_token');
+        socket = new WebSocket(wsUrl, ['krikbuzz', `krikbuzz-token.${token || ''}`]);
         socket.onopen = () => { retryDelay = 1000; setMatchError(''); };
         socket.onmessage = event => {
           if (!active) return;
@@ -57,6 +64,10 @@ export default function App() {
             lastSeq.current = message.ball.seq;
             setBalls(previous => [...previous, message.ball].slice(-30));
           }
+          if (message.type === 'chat') {
+            setChatMessages(previous => [...previous.filter(item => item.id !== message.message.id), message.message].slice(-50));
+          }
+          if (message.type === 'chat:delete') setChatMessages(previous => previous.filter(item => item.id !== message.messageId));
           if (message.type === 'error') setMatchError(message.error);
         };
         socket.onerror = () => socket.close();
@@ -81,6 +92,24 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
+    if (!user || !match?.id) return;
+    let active = true;
+    const token = localStorage.getItem('krikbuzz_token');
+    fetch(`${API}/api/chat/${match.id}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load fan chat');
+        if (active) {
+          setChatMessages(previous => [...data.messages, ...previous.filter(item => !data.messages.some(loaded => loaded.id === item.id))]
+            .sort((left, right) => new Date(left.createdAt) - new Date(right.createdAt)).slice(-50));
+          setChatError('');
+        }
+      })
+      .catch(err => { if (active) setChatError(err.message || 'Could not load fan chat'); });
+    return () => { active = false; };
+  }, [user, match?.id]);
+
+  useEffect(() => {
     if (!user || !match) return;
     let active = true;
     const token = localStorage.getItem('krikbuzz_token');
@@ -92,7 +121,7 @@ export default function App() {
       })
       .catch(err => { if (active) setPredictionError(err.message || 'Could not load predictions'); });
     return () => { active = false; };
-  }, [user, match?.id, match?.innings]);
+  }, [user, match?.id, match?.inningsNo]);
 
   async function submitPrediction(runsBucket) {
     if (!match || predictionBusy) return;
@@ -102,13 +131,44 @@ export default function App() {
       const token = localStorage.getItem('krikbuzz_token');
       const response = await fetch(`${API}/api/predictions/${match.id}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ innings: match.innings, runsBucket })
+        body: JSON.stringify({ inningsNo: match.inningsNo, runsBucket })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not save prediction');
       setPredictionData(previous => ({ ...previous, prediction: data.prediction }));
     } catch (err) { setPredictionError(err.message || 'Could not save prediction'); }
     finally { setPredictionBusy(false); }
+  }
+
+  async function submitChat(event) {
+    event.preventDefault();
+    const text = chatText.trim();
+    if (!text || !match || chatBusy) return;
+    setChatBusy(true);
+    setChatError('');
+    try {
+      const token = localStorage.getItem('krikbuzz_token');
+      const response = await fetch(`${API}/api/chat/${match.id}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not send message');
+      setChatMessages(previous => [...previous.filter(item => item.id !== data.message.id), data.message].slice(-50));
+      setChatText('');
+    } catch (err) { setChatError(err.message || 'Could not send message'); }
+    finally { setChatBusy(false); }
+  }
+
+  async function removeChatMessage(messageId) {
+    try {
+      const token = localStorage.getItem('krikbuzz_token');
+      const response = await fetch(`${API}/api/chat/${match.id}/${messageId}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not remove message');
+      setChatMessages(previous => previous.filter(item => item.id !== messageId));
+      setChatError('');
+    } catch (err) { setChatError(err.message || 'Could not remove message'); }
   }
 
   async function submit(event) {
@@ -131,9 +191,10 @@ export default function App() {
   async function logout() {
     const token = localStorage.getItem('krikbuzz_token');
     try { await fetch(`${API}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }); }
-    finally { localStorage.removeItem('krikbuzz_token'); setUser(null); setMatch(null); setBalls([]); }
+    finally { localStorage.removeItem('krikbuzz_token'); setUser(null); setMatch(null); setBalls([]); setChatMessages([]); setChatText(''); }
   }
 
+  const predictionOpen = Boolean(predictionData?.predictionOpen && (match?.score?.legalBalls ?? 0) < 30);
   if (user) return <main className="shell match-shell">
     <header className="brand match-nav"><div className="brand-lockup"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></div><div className="nav-user"><span>{user.name}</span><button onClick={logout}>Sign out</button></div></header>
     <div className="match-heading"><div><div className="eyebrow">YOUR LIVE MATCH CENTRE</div><h1>Match day, <em>in motion.</em></h1></div><div className="live-label"><span className="live-dot" /> LIVE DEMO</div></div>
@@ -155,8 +216,9 @@ export default function App() {
             <strong>{PREDICTION_OPTIONS.find(option => option.value === predictionData.prediction.runsBucket)?.label} runs</strong>
             <small>{predictionData.prediction.settled ? `Final score ${predictionData.prediction.actualRuns} · ${predictionData.prediction.points} points` : 'Locked in · results after the innings'}</small>
           </div> : <div className="prediction-options">
-            {PREDICTION_OPTIONS.map(option => <button key={option.value} disabled={predictionBusy || !predictionData?.predictionOpen} onClick={() => submitPrediction(option.value)}>{option.label}</button>)}
+            {PREDICTION_OPTIONS.map(option => <button key={option.value} disabled={predictionBusy || !predictionOpen} onClick={() => submitPrediction(option.value)}>{option.label}</button>)}
           </div>}
+          {!predictionData?.prediction && predictionData && !predictionOpen && <small className="prediction-result">Predictions close after 5 overs.</small>}
           {predictionData?.recentResult && !predictionData?.prediction && <small className="prediction-result">Last innings: {predictionData.recentResult.actualRuns} runs · {predictionData.recentResult.points} points</small>}
           {predictionError && <div className="prediction-error" role="alert">{predictionError}</div>}
         </div>
@@ -166,6 +228,14 @@ export default function App() {
             {predictionData.leaderboard.map(entry => <li key={entry.userId} className={entry.userId === user.id ? 'leaderboard-you' : ''}><span className="rank-number">{String(entry.rank).padStart(2, '0')}</span><strong>{entry.name}{entry.userId === user.id ? ' · You' : ''}</strong><span>{entry.points} pts</span></li>)}
           </ol>}
         </div>
+      </section>
+      <section className="chat-panel">
+        <div className="feed-title"><div><div className="eyebrow">FAN CHAT</div><h2>Join the conversation</h2></div><span className="feed-count">Messages update live</span></div>
+        <div className="chat-messages" aria-live="polite">
+          {chatMessages.length === 0 ? <p className="chat-empty">No messages yet. Start the matchday conversation.</p> : chatMessages.map(message => <article className="chat-message" key={message.id}><div><strong>{message.userName}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></div><p>{message.text}</p>{user.role === 'admin' && <button className="chat-remove" onClick={() => removeChatMessage(message.id)} aria-label={`Remove message from ${message.userName}`}>Remove</button>}</article>)}
+        </div>
+        <form className="chat-form" onSubmit={submitChat}><input aria-label="Chat message" maxLength="500" placeholder="Share your thoughts on the match…" value={chatText} onChange={event => setChatText(event.target.value)} /><button disabled={chatBusy || !chatText.trim()}>{chatBusy ? 'Sending…' : 'Send'}</button></form>
+        {chatError && <div className="prediction-error" role="alert">{chatError}</div>}
       </section>
       <section className="feed-section"><div className="feed-title"><div><div className="eyebrow">BALL BY BALL</div><h2>The latest delivery</h2></div><span className="feed-count">{balls.length} recent balls</span></div>
         {balls.length === 0 ? <div className="card loading-card">Waiting for the first ball…</div> : <div className="ball-feed">{[...balls].reverse().map(ball => <article className="ball-row" key={ball.seq}><span className="ball-over">{ball.over}.{ball.ballInOver}</span><span className={`ball-result ${ball.kind}`}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span><span className="ball-copy"><strong>{ball.text}</strong><small>Innings {ball.innings} · Delivery #{ball.seq}{!ball.legal && ' · extra delivery'}</small></span></article>)}</div>}

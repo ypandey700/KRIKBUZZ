@@ -7,8 +7,8 @@ export function runsBucket(runs) {
   return '200-plus';
 }
 
-export async function settlePredictions(matchId, innings, actualRuns) {
-  const predictions = await Prediction.find({ matchId, innings, settled: false }).select('_id runsBucket').lean();
+export async function settlePredictions(matchId, inningsNo, actualRuns) {
+  const predictions = await Prediction.find({ matchId, inningsNo, settled: false }).select('_id runsBucket').lean();
   if (!predictions.length) return;
   const actualBucket = runsBucket(actualRuns);
   await Prediction.bulkWrite(predictions.map(prediction => ({

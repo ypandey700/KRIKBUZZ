@@ -27,14 +27,15 @@ router.get('/:matchId', async (req, res, next) => {
     const match = await Match.findById(req.params.matchId).lean();
     if (!match) return res.status(404).json({ error: 'Match not found' });
     const matchId = String(match._id);
-    const prediction = await Prediction.findOne({ matchId, innings: match.innings, user: req.user._id }).lean();
-    const recentResult = await Prediction.findOne({ matchId, user: req.user._id, settled: true }).sort({ innings: -1 }).lean();
+    const prediction = await Prediction.findOne({ matchId, inningsNo: match.inningsNo, user: req.user._id }).lean();
+    const recentResult = await Prediction.findOne({ matchId, user: req.user._id, settled: true }).sort({ inningsNo: -1 }).lean();
     res.json({
       innings: match.innings,
+      inningsNo: match.inningsNo,
       battingTeam: match.battingTeam,
-      predictionOpen: match.status === 'live',
+      predictionOpen: match.status === 'live' && match.legalBalls < 30,
       prediction: prediction ? { runsBucket: prediction.runsBucket, settled: prediction.settled, actualRuns: prediction.actualRuns, points: prediction.points } : null,
-      recentResult: recentResult ? { innings: recentResult.innings, runsBucket: recentResult.runsBucket, actualRuns: recentResult.actualRuns, points: recentResult.points } : null,
+      recentResult: recentResult ? { inningsNo: recentResult.inningsNo, runsBucket: recentResult.runsBucket, actualRuns: recentResult.actualRuns, points: recentResult.points } : null,
       leaderboard: await leaderboard(matchId)
     });
   } catch (error) { next(error); }
@@ -42,20 +43,21 @@ router.get('/:matchId', async (req, res, next) => {
 
 router.post('/:matchId', async (req, res, next) => {
   try {
-    const { innings, runsBucket: bucket } = req.body;
-    if (!Number.isSafeInteger(innings) || innings < 1 || !validBuckets.has(bucket)) {
+    const { inningsNo, runsBucket: bucket } = req.body;
+    if (!Number.isSafeInteger(inningsNo) || inningsNo < 1 || !validBuckets.has(bucket)) {
       return res.status(400).json({ error: 'Choose a valid innings and score range' });
     }
     const match = await Match.findById(req.params.matchId);
     if (!match) return res.status(404).json({ error: 'Match not found' });
-    if (match.innings !== innings || match.status !== 'live') {
+    if (match.legalBalls >= 30) return res.status(409).json({ error: 'Predictions close after 5 overs' });
+    if (match.inningsNo !== inningsNo || match.status !== 'live') {
       return res.status(409).json({ error: 'This innings is no longer open for predictions' });
     }
     try {
-      const prediction = await Prediction.create({ matchId: match.id, innings, user: req.user._id, runsBucket: bucket });
+      const prediction = await Prediction.create({ matchId: match.id, inningsNo, user: req.user._id, runsBucket: bucket });
       const latest = await Match.findById(match.id).lean();
-      if (latest?.innings !== innings) {
-        const completedRuns = latest?.previousInnings?.innings === innings ? latest.previousInnings.runs : match.runs;
+      if (latest?.inningsNo !== inningsNo) {
+        const completedRuns = latest?.previousInnings?.inningsNo === inningsNo ? latest.previousInnings.runs : match.runs;
         await Prediction.updateOne({ _id: prediction._id, settled: false }, { $set: { settled: true, actualRuns: completedRuns, points: runsBucket(completedRuns) === bucket ? 10 : 0 } });
       }
       const saved = await Prediction.findById(prediction._id).lean();

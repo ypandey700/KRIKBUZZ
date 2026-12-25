@@ -25,7 +25,7 @@ function pickBall(match) {
 export async function ensureDemoMatch() {
   await Match.findByIdAndUpdate('demo', { $setOnInsert: {
     homeTeam: 'India', awayTeam: 'Australia', battingTeam: 'India', bowlingTeam: 'Australia',
-    innings: 1, sequence: 0, runs: 0, wickets: 0, legalBalls: 0, status: 'live'
+    innings: 1, inningsNo: 1, sequence: 0, runs: 0, wickets: 0, legalBalls: 0, status: 'live'
   } }, { upsert: true, new: true, setDefaultsOnInsert: true });
 }
 
@@ -59,9 +59,9 @@ export async function simulateDemoBall() {
   const bowlingTeam = nextInnings === 1 ? current.awayTeam : current.homeTeam;
   const updated = await Match.findOneAndUpdate({ _id: 'demo', sequence: seq }, { $set: {
     innings: nextInnings, battingTeam, bowlingTeam, runs: 0, wickets: 0, legalBalls: 0,
-    previousInnings: { innings: current.innings, battingTeam: current.battingTeam, runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls }
-  } }, { new: true });
-  await settlePredictions('demo', current.innings, nextRuns);
+    previousInnings: { innings: current.innings, inningsNo: current.inningsNo, battingTeam: current.battingTeam, runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls }
+  }, $inc: { inningsNo: 1 } }, { new: true });
+  await settlePredictions('demo', current.inningsNo, nextRuns);
   publishBall({ matchId: 'demo', seq, innings: current.innings, ...event });
   if (updated) publishMatch(presentMatch(updated));
 }
@@ -69,14 +69,14 @@ export async function simulateDemoBall() {
 function presentMatch(match) {
   const overs = `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
   const runRate = match.legalBalls ? Number((match.runs * 6 / match.legalBalls).toFixed(2)) : 0;
-  return { id: match.id, homeTeam: match.homeTeam, awayTeam: match.awayTeam, battingTeam: match.battingTeam, bowlingTeam: match.bowlingTeam, innings: match.innings, sequence: match.sequence, score: { runs: match.runs, wickets: match.wickets, legalBalls: match.legalBalls, overs, runRate }, previousInnings: match.previousInnings, status: match.status };
+  return { id: match.id, homeTeam: match.homeTeam, awayTeam: match.awayTeam, battingTeam: match.battingTeam, bowlingTeam: match.bowlingTeam, innings: match.innings, inningsNo: match.inningsNo, sequence: match.sequence, score: { runs: match.runs, wickets: match.wickets, legalBalls: match.legalBalls, overs, runRate }, previousInnings: match.previousInnings, status: match.status };
 }
 
 export function startDemoSimulator() {
   const tick = async () => {
     try { await simulateDemoBall(); }
     catch (error) { console.error('Demo ball simulation failed:', error.message); }
-    setTimeout(tick, 3000).unref?.();
+    setTimeout(tick, 2000).unref?.();
   };
-  setTimeout(tick, 3000).unref?.();
+  setTimeout(tick, 2000).unref?.();
 }

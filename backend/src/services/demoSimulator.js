@@ -1,5 +1,6 @@
 import Match from '../models/Match.js';
 import Ball from '../models/Ball.js';
+import { publishBall, publishMatch } from './liveUpdates.js';
 
 const MAX_LEGAL_BALLS = 120;
 
@@ -46,17 +47,27 @@ export async function simulateDemoBall() {
   await Ball.create({ matchId: 'demo', seq, innings: current.innings, ...event });
   const inningsEnded = nextInningsBalls >= MAX_LEGAL_BALLS || nextWickets >= 10;
   if (!inningsEnded) {
-    await Match.updateOne({ _id: 'demo', sequence: seq }, { $set: { runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls } });
+    const updated = await Match.findOneAndUpdate({ _id: 'demo', sequence: seq }, { $set: { runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls } }, { new: true });
+    publishBall({ matchId: 'demo', seq, innings: current.innings, ...event });
+    if (updated) publishMatch(presentMatch(updated));
     return;
   }
 
   const nextInnings = current.innings === 1 ? 2 : 1;
   const battingTeam = nextInnings === 1 ? current.homeTeam : current.awayTeam;
   const bowlingTeam = nextInnings === 1 ? current.awayTeam : current.homeTeam;
-  await Match.updateOne({ _id: 'demo', sequence: seq }, { $set: {
+  const updated = await Match.findOneAndUpdate({ _id: 'demo', sequence: seq }, { $set: {
     innings: nextInnings, battingTeam, bowlingTeam, runs: 0, wickets: 0, legalBalls: 0,
     previousInnings: { innings: current.innings, battingTeam: current.battingTeam, runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls }
-  } });
+  } }, { new: true });
+  publishBall({ matchId: 'demo', seq, innings: current.innings, ...event });
+  if (updated) publishMatch(presentMatch(updated));
+}
+
+function presentMatch(match) {
+  const overs = `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
+  const runRate = match.legalBalls ? Number((match.runs * 6 / match.legalBalls).toFixed(2)) : 0;
+  return { id: match.id, homeTeam: match.homeTeam, awayTeam: match.awayTeam, battingTeam: match.battingTeam, bowlingTeam: match.bowlingTeam, innings: match.innings, sequence: match.sequence, score: { runs: match.runs, wickets: match.wickets, legalBalls: match.legalBalls, overs, runRate }, previousInnings: match.previousInnings, status: match.status };
 }
 
 export function startDemoSimulator() {

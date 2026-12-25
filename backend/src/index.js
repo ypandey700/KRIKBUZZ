@@ -2,15 +2,20 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
+import { createServer } from 'node:http';
 import bcrypt from 'bcryptjs';
 import authRoutes from './routes/auth.js';
 import matchRoutes from './routes/matches.js';
 import { ensureDemoMatch, startDemoSimulator } from './services/demoSimulator.js';
 import User from './models/User.js';
+import { attachLiveUpdates } from './services/liveUpdates.js';
 
 const app = express();
+const server = createServer(app);
 const port = Number(process.env.PORT || 4000);
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+app.use(cors({ origin: clientOrigin }));
+attachLiveUpdates(server, clientOrigin);
 app.use(express.json({ limit: '16kb' }));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
@@ -40,7 +45,7 @@ try {
   await bootstrapAdmin();
   await ensureDemoMatch();
   startDemoSimulator();
-  app.listen(port, () => console.log(`Krikbuzz API listening on http://localhost:${port}`));
+  server.listen(port, () => console.log(`Krikbuzz API listening on http://localhost:${port}`));
 } catch (error) {
   console.error('Could not start Krikbuzz API:', error.message);
   process.exit(1);

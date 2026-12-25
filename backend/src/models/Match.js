@@ -17,6 +17,7 @@ const matchSchema = new mongoose.Schema({
   bowlingTeam: { type: String, required: true },
   innings: { type: Number, default: 1 },
   inningsNo: { type: Number, default: 1 },
+  lastStartedOverNo: { type: Number, default: 0, min: 0, max: 20 },
   sequence: { type: Number, default: 0 },
   runs: { type: Number, default: 0 },
   wickets: { type: Number, default: 0 },

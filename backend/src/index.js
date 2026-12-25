@@ -15,6 +15,9 @@ import { ensureDemoMatch, startDemoSimulator } from './services/demoSimulator.js
 import User from './models/User.js';
 import Ball from './models/Ball.js';
 import Prediction from './models/Prediction.js';
+import OverPrediction from './models/OverPrediction.js';
+import OverEventPrediction from './models/OverEventPrediction.js';
+import OverQuestion from './models/OverQuestion.js';
 import ChatMessage from './models/ChatMessage.js';
 import AiCommentary from './models/AiCommentary.js';
 import { attachLiveUpdates } from './services/liveUpdates.js';
@@ -60,6 +63,9 @@ try {
   await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/krikbuzz_live');
   await Ball.createIndexes();
   await Prediction.createIndexes();
+  await OverPrediction.createIndexes();
+  await OverEventPrediction.createIndexes();
+  await OverQuestion.createIndexes();
   await ChatMessage.createIndexes();
   await AiCommentary.createIndexes();
   await bootstrapAdmin();

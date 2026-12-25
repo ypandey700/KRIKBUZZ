@@ -4,6 +4,7 @@ const ballSchema = new mongoose.Schema({
   matchId: { type: String, required: true, index: true },
   seq: { type: Number, required: true },
   innings: { type: Number, required: true },
+  inningsNo: { type: Number, min: 1 },
   over: { type: Number, required: true },
   ballInOver: { type: Number, required: true },
   legal: { type: Boolean, required: true },

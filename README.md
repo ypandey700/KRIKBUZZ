@@ -54,7 +54,7 @@ Messages are JSON objects with `type` values `match`, `ball`, `ready`, or `error
 
 ## Predictions API
 
-Prediction routes require a bearer session. `GET /api/predictions/:matchId` returns the signed-in fan's prediction for the current innings, their latest settled result, and the top ten leaderboard. `POST /api/predictions/:matchId` accepts `{ "inningsNo": 1, "runsBucket": "150-199" }`. Each fan can submit one score-range prediction per innings across repeated match loops. Picks close after 30 legal balls (five overs). Correct ranges earn 10 points when the innings ends; the supported ranges are `under-100`, `100-149`, `150-199`, and `200-plus`.
+Prediction routes require a bearer session. `GET /api/predictions/:matchId` returns the signed-in fan's active over question, its lock or result state, and the top ten leaderboard. The server rotates through runs in the over (`0-5`, `6-10`, `11-15`, `16-plus`), wicket yes/no, and six yes/no. `POST /api/predictions/:matchId/over-question` accepts the active question's `questionId` and its answer. `POST /api/predictions/:matchId/over-question/skip` accepts `{ "questionId": "..." }`; the next question appears when the skipped over starts. A picked question stays locked until its over settles, then shows its result for three seconds before the next upcoming-over question. Correct answers earn 10 points. The server stores active, skipped, locked, and result states so reconnects restore the current state.
 
 ## Fan chat API
 

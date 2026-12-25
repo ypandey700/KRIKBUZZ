@@ -1,7 +1,8 @@
 import Match from '../models/Match.js';
 import Ball from '../models/Ball.js';
+import OverQuestion from '../models/OverQuestion.js';
 import { publishBall, publishMatch } from './liveUpdates.js';
-import { settlePredictions } from './predictionScoring.js';
+import { settlePredictions, settleOverEventPredictions, settleOverPredictions, settleOverQuestions } from './predictionScoring.js';
 
 const MAX_LEGAL_BALLS = 120;
 
@@ -40,13 +41,33 @@ export async function simulateDemoBall() {
   const seq = current.sequence + 1;
   const reserved = await Match.findOneAndUpdate(
     { _id: 'demo', sequence: current.sequence },
-    { $set: { sequence: seq } },
+    { $set: { sequence: seq, lastStartedOverNo: event.over + 1 } },
     { new: true }
   );
   if (!reserved) return;
 
-  await Ball.create({ matchId: 'demo', seq, innings: current.innings, ...event });
+  await OverQuestion.updateMany(
+    { matchId: 'demo', inningsNo: current.inningsNo, overNo: event.over + 1, active: true, status: 'open' },
+    { $set: { active: false, status: 'skipped' } }
+  );
+  await Ball.create({ matchId: 'demo', seq, innings: current.innings, inningsNo: current.inningsNo, ...event });
+  const overEnded = event.legal && nextInningsBalls % 6 === 0;
   const inningsEnded = nextInningsBalls >= MAX_LEGAL_BALLS || nextWickets >= 10;
+  if (overEnded || inningsEnded) {
+    const [overTotals] = await Ball.aggregate([
+      { $match: { matchId: 'demo', inningsNo: current.inningsNo, over: event.over } },
+      { $group: { _id: null, deliveries: { $sum: 1 }, runs: { $sum: '$totalRuns' }, hasWicket: { $max: { $cond: ['$wicket', 1, 0] } }, hasSix: { $max: { $cond: [{ $eq: ['$kind', 'six'] }, 1, 0] } } } }
+    ]);
+    await settleOverPredictions('demo', current.inningsNo, event.over + 1, overTotals?.runs || 0);
+    await settleOverEventPredictions('demo', current.inningsNo, event.over + 1, 'wicket', Boolean(overTotals?.hasWicket));
+    await settleOverEventPredictions('demo', current.inningsNo, event.over + 1, 'six', Boolean(overTotals?.hasSix));
+    await settleOverQuestions('demo', current.inningsNo, event.over + 1, {
+      deliveries: overTotals?.deliveries || 0,
+      runs: overTotals?.runs || 0,
+      hasWicket: Boolean(overTotals?.hasWicket),
+      hasSix: Boolean(overTotals?.hasSix)
+    }, inningsEnded);
+  }
   if (!inningsEnded) {
     const updated = await Match.findOneAndUpdate({ _id: 'demo', sequence: seq }, { $set: { runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls } }, { new: true });
     publishBall({ matchId: 'demo', seq, innings: current.innings, ...event });
@@ -59,6 +80,7 @@ export async function simulateDemoBall() {
   const bowlingTeam = nextInnings === 1 ? current.awayTeam : current.homeTeam;
   const updated = await Match.findOneAndUpdate({ _id: 'demo', sequence: seq }, { $set: {
     innings: nextInnings, battingTeam, bowlingTeam, runs: 0, wickets: 0, legalBalls: 0,
+    lastStartedOverNo: 0,
     previousInnings: { innings: current.innings, inningsNo: current.inningsNo, battingTeam: current.battingTeam, runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls }
   }, $inc: { inningsNo: 1 } }, { new: true });
   await settlePredictions('demo', current.inningsNo, nextRuns);

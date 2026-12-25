@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000' : window.location.origin);
-const PREDICTION_OPTIONS = [
-  { value: 'under-100', label: 'Under 100' },
-  { value: '100-149', label: '100–149' },
-  { value: '150-199', label: '150–199' },
-  { value: '200-plus', label: '200+' }
+const OVER_PREDICTION_OPTIONS = ['0-5', '6-10', '11-15', '16-plus'];
+const MATCH_QUESTION_SUGGESTIONS = [
+  'What is the current score?',
+  'What happened in the last over?',
+  'How many runs to reach 100?',
+  'Summarize the recent deliveries.'
 ];
 
 export default function App() {
@@ -18,8 +19,10 @@ export default function App() {
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
   const [connectionStatus, setConnectionStatus] = useState('connecting');
-  const [liveHighlight, setLiveHighlight] = useState(null);
+  const [sidebarTab, setSidebarTab] = useState('chat');
+  const [mobileView, setMobileView] = useState('live');
   const [predictionData, setPredictionData] = useState(null);
+  const [predictionRefreshTick, setPredictionRefreshTick] = useState(0);
   const [predictionBusy, setPredictionBusy] = useState(false);
   const [predictionError, setPredictionError] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
@@ -50,7 +53,6 @@ export default function App() {
     let reconnectTimer;
     let retryDelay = 1000;
     let socket;
-    let highlightTimer;
     lastSeq.current = 0;
     setConnectionStatus('connecting');
     setBalls([]);
@@ -74,12 +76,6 @@ export default function App() {
           if (message.type === 'ball' && message.ball.seq > lastSeq.current) {
             lastSeq.current = message.ball.seq;
             setBalls(previous => [...previous, message.ball].slice(-30));
-            if (['wicket', 'four', 'six'].includes(message.ball.kind)) {
-              const label = message.ball.kind === 'wicket' ? 'WICKET' : message.ball.kind.toUpperCase();
-              setLiveHighlight({ label, text: message.ball.text, kind: message.ball.kind });
-              clearTimeout(highlightTimer);
-              highlightTimer = setTimeout(() => setLiveHighlight(null), 3600);
-            }
           }
           if (message.type === 'chat') {
             setChatMessages(previous => [...previous.filter(item => item.id !== message.message.id), message.message].slice(-50));
@@ -109,7 +105,6 @@ export default function App() {
     return () => {
       active = false;
       clearTimeout(reconnectTimer);
-      clearTimeout(highlightTimer);
       socket?.close();
     };
   }, [user]);
@@ -158,22 +153,50 @@ export default function App() {
       })
       .catch(err => { if (active) setPredictionError(err.message || 'Could not load predictions'); });
     return () => { active = false; };
-  }, [user, match?.id, match?.inningsNo]);
+  }, [user, match?.id, match?.inningsNo, match?.sequence, predictionRefreshTick]);
 
-  async function submitPrediction(runsBucket) {
-    if (!match || predictionBusy) return;
+  useEffect(() => {
+    const question = predictionData?.overQuestion;
+    if (question?.status !== 'result' || !question.resultUntil) return;
+    const delay = Math.max(0, new Date(question.resultUntil).getTime() - Date.now()) + 40;
+    const timer = setTimeout(() => setPredictionRefreshTick(value => value + 1), delay);
+    return () => clearTimeout(timer);
+  }, [predictionData?.overQuestion?.id, predictionData?.overQuestion?.status, predictionData?.overQuestion?.resultUntil]);
+
+  async function submitOverQuestion(answer) {
+    const question = predictionData?.overQuestion;
+    if (!match || !question || question.status !== 'open' || question.skipRequested || predictionBusy) return;
     setPredictionBusy(true);
     setPredictionError('');
     try {
       const token = localStorage.getItem('krikbuzz_token');
-      const response = await fetch(`${API}/api/predictions/${match.id}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ inningsNo: match.inningsNo, runsBucket })
+      const response = await fetch(`${API}/api/predictions/${match.id}/over-question`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ questionId: question.id, ...answer })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not save prediction');
-      setPredictionData(previous => ({ ...previous, prediction: data.prediction }));
-    } catch (err) { setPredictionError(err.message || 'Could not save prediction'); }
+      if (data.question) setPredictionData(previous => ({ ...previous, overQuestion: data.question }));
+      if (!response.ok) throw new Error(data.error || 'Could not save your pick');
+      setPredictionData(previous => ({ ...previous, overQuestion: data.question }));
+    } catch (err) { setPredictionError(err.message || 'Could not save your pick'); }
+    finally { setPredictionBusy(false); }
+  }
+
+  async function skipOverQuestion() {
+    const question = predictionData?.overQuestion;
+    if (!match || !question || question.status !== 'open' || question.skipRequested || predictionBusy) return;
+    setPredictionBusy(true);
+    setPredictionError('');
+    try {
+      const token = localStorage.getItem('krikbuzz_token');
+      const response = await fetch(`${API}/api/predictions/${match.id}/over-question/skip`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ questionId: question.id })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not skip question');
+      setPredictionData(previous => ({ ...previous, overQuestion: data.question }));
+    } catch (err) { setPredictionError(err.message || 'Could not skip question'); }
     finally { setPredictionBusy(false); }
   }
 
@@ -222,12 +245,14 @@ export default function App() {
     finally { setAiBusy(false); }
   }
 
-  async function askMatchQuestion(event) {
-    event.preventDefault();
-    const question = aiQuestion.trim();
+  async function askMatchQuestion(event, suggestedQuestion = aiQuestion) {
+    event?.preventDefault();
+    const question = suggestedQuestion.trim();
     if (!match || !aiConfigured || aiQuestionBusy || question.length < 3) return;
+    setAiQuestion(question);
     setAiQuestionBusy(true);
     setAiError('');
+    setAiAnswer('');
     try {
       const token = localStorage.getItem('krikbuzz_token');
       const response = await fetch(`${API}/api/ai/${match.id}/questions`, {
@@ -264,63 +289,70 @@ export default function App() {
     finally { localStorage.removeItem('krikbuzz_token'); setUser(null); setMatch(null); setBalls([]); setChatMessages([]); setChatText(''); setAiCommentary([]); setAiAnswer(''); }
   }
 
-  const predictionOpen = Boolean(predictionData?.predictionOpen && (match?.score?.legalBalls ?? 0) < 30);
+  const latestCurrentDelivery = match ? [...balls].reverse().find(ball => ball.innings === match.innings) : null;
+  const currentOver = latestCurrentDelivery?.over ?? Math.max(0, Math.floor(((match?.score?.legalBalls ?? 0) - 1) / 6));
+  const currentOverBalls = latestCurrentDelivery ? balls.filter(ball => ball.innings === match.innings && ball.over === currentOver).slice(-6) : [];
+  const chaseTarget = match?.innings === 2 && match.previousInnings ? match.previousInnings.runs + 1 : null;
+  const overQuestion = predictionData?.overQuestion;
+  const overQuestionPrompt = overQuestion?.questionType === 'runs'
+    ? `How many runs in over ${overQuestion.overNo}?`
+    : overQuestion?.questionType === 'wicket'
+      ? `Will a wicket fall in over ${overQuestion.overNo}?`
+      : overQuestion?.questionType === 'six'
+        ? `Will there be a six in over ${overQuestion.overNo}?`
+        : null;
+  const overQuestionAnswer = overQuestion?.questionType === 'runs'
+    ? overQuestion.runsBucket === '16-plus' ? '16+' : overQuestion.runsBucket
+    : overQuestion?.willOccur === true ? 'Yes' : overQuestion?.willOccur === false ? 'No' : null;
   if (user) return <main className="shell match-shell">
     <header className="brand match-nav"><div className="brand-lockup"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></div><div className="nav-user"><span>{user.name}</span><button onClick={logout}>Sign out</button></div></header>
-    <div className="match-heading"><div><div className="eyebrow">YOUR LIVE MATCH CENTRE</div><h1>Match day, <em>in motion.</em></h1></div><div className={`live-label connection-${connectionStatus}`} role="status" aria-live="polite"><span className="live-dot" /> {connectionStatus === 'live' ? 'LIVE' : connectionStatus === 'reconnecting' ? 'RECONNECTING' : connectionStatus === 'offline' ? 'OFFLINE' : 'CONNECTING'}</div></div>
-    {liveHighlight && <div className={`live-highlight highlight-${liveHighlight.kind}`} role={liveHighlight.kind === 'wicket' ? 'alert' : 'status'} aria-live="polite"><strong>{liveHighlight.label}</strong><span>{liveHighlight.text}</span></div>}
+    <div className="match-heading"><div><div className="eyebrow">LIVE MATCH CENTRE</div><h1>{match ? `${match.homeTeam} vs ${match.awayTeam}` : 'Match centre'}</h1></div><div className={`live-label connection-${connectionStatus}`} role="status" aria-live="polite"><span className="live-dot" /> {connectionStatus === 'live' ? 'LIVE' : connectionStatus === 'reconnecting' ? 'RECONNECTING' : connectionStatus === 'offline' ? 'OFFLINE' : 'CONNECTING'}</div></div>
     {matchError && <div className="error match-error" role="alert">{matchError}</div>}
     {!match && !matchError ? <section className="card loading-card">Loading the live match…</section> : match && <>
       <section className="scoreboard card">
-        <div className="score-topline"><span>DEMO MATCH</span><span>INNINGS {match.innings}</span></div>
-        <div className="teams-line"><div className={match.battingTeam === match.homeTeam ? 'batting' : ''}><span className="team-flag">IND</span><strong>India</strong>{match.battingTeam === match.homeTeam && <small>BATTING</small>}</div><span className="versus">VS</span><div className={match.battingTeam === match.awayTeam ? 'batting' : ''}><span className="team-flag aussie">AUS</span><strong>Australia</strong>{match.battingTeam === match.awayTeam && <small>BATTING</small>}</div></div>
-        <div className="score-main"><div><span className="score-team">{match.battingTeam}</span><strong>{match.score.runs}<i>/</i>{match.score.wickets}</strong><span className="overs">Overs {match.score.overs}</span></div><div className="score-stats"><div><span>RUN RATE</span><strong>{match.score.runRate.toFixed(2)}</strong></div><div><span>LEGAL BALLS</span><strong>{match.score.legalBalls}</strong></div></div></div>
-        {match.previousInnings && <div className="previous-innings">Previous innings · {match.previousInnings.battingTeam} {match.previousInnings.runs}/{match.previousInnings.wickets} ({Math.floor(match.previousInnings.legalBalls / 6)}.{match.previousInnings.legalBalls % 6} overs)</div>}
-      </section>
-      <section className="community-grid">
-        <div className="prediction-panel">
-          <div className="eyebrow">MAKE YOUR CALL · INNINGS {match.innings}</div>
-          <h2>How many will {match.battingTeam} score?</h2>
-          <p>Pick the final innings total. A correct call earns 10 points.</p>
-          {predictionData?.prediction ? <div className="prediction-receipt">
-            <span>Your pick</span>
-            <strong>{PREDICTION_OPTIONS.find(option => option.value === predictionData.prediction.runsBucket)?.label} runs</strong>
-            <small>{predictionData.prediction.settled ? `Final score ${predictionData.prediction.actualRuns} · ${predictionData.prediction.points} points` : 'Locked in · results after the innings'}</small>
-          </div> : <div className="prediction-options">
-            {PREDICTION_OPTIONS.map(option => <button key={option.value} disabled={predictionBusy || !predictionOpen || match.score.legalBalls >= 30} onClick={() => submitPrediction(option.value)}>{option.label}</button>)}
-          </div>}
-          {!predictionData?.prediction && predictionData && !predictionOpen && <small className="prediction-result">Predictions close after 5 overs.</small>}
-          {predictionData?.recentResult && !predictionData?.prediction && <small className="prediction-result">Last innings: {predictionData.recentResult.actualRuns} runs · {predictionData.recentResult.points} points</small>}
-          {predictionError && <div className="prediction-error" role="alert">{predictionError}</div>}
-        </div>
-        <div className="leaderboard-panel">
-          <div className="eyebrow">FAN STANDINGS</div><h2>Leaderboard</h2>
-          {!predictionData?.leaderboard?.length ? <p className="leaderboard-empty">Points show up after an innings is complete.</p> : <ol>
-            {predictionData.leaderboard.map(entry => <li key={entry.userId} className={entry.userId === user.id ? 'leaderboard-you' : ''}><span className="rank-number">{String(entry.rank).padStart(2, '0')}</span><strong>{entry.name}{entry.userId === user.id ? ' · You' : ''}</strong><span>{entry.points} pts</span></li>)}
-          </ol>}
+        <div className="score-topline"><span>{match.homeTeam.toUpperCase()} vs {match.awayTeam.toUpperCase()}</span><span className="score-live">LIVE / INNINGS {match.innings}</span></div>
+        <div className="score-main">
+          <div className="score-total"><span className="score-team">{match.battingTeam}</span><strong><span>{match.battingTeam.slice(0, 3).toUpperCase()}</span> {match.score.runs}/{match.score.wickets}</strong><span className="overs">{match.score.overs} ov</span>{chaseTarget && <span className="score-context">Chasing {chaseTarget}</span>}</div>
+          <div className="score-stat"><span>RUN RATE</span><strong>{match.score.runRate.toFixed(2)}</strong></div>
+          <div className="over-summary"><span>THIS OVER</span><div>{currentOverBalls.length ? currentOverBalls.map(ball => <span key={ball.seq} className={'over-ball ' + ball.kind}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span>) : <span className="over-empty">Waiting for delivery</span>}</div></div>
         </div>
       </section>
-      <section className="chat-panel">
-        <div className="feed-title"><div><div className="eyebrow">FAN CHAT</div><h2>Join the conversation</h2></div><span className="feed-count">Messages update live</span></div>
-        <div className="chat-messages" aria-live="polite">
-          {chatMessages.length === 0 ? <p className="chat-empty">No messages yet. Start the matchday conversation.</p> : chatMessages.map(message => <article className="chat-message" key={message.id}><div><strong>{message.userName}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></div><p>{message.text}</p>{user.role === 'admin' && <button className="chat-remove" onClick={() => removeChatMessage(message.id)} aria-label={`Remove message from ${message.userName}`}>Remove</button>}</article>)}
+      <nav className="match-mobile-nav" aria-label="Match centre views">
+        <button type="button" className={mobileView === 'live' ? 'active' : ''} onClick={() => setMobileView('live')}>Live</button>
+        <button type="button" className={mobileView === 'predict' ? 'active' : ''} onClick={() => setMobileView('predict')}>Predict</button>
+        <button type="button" className={mobileView === 'chat' ? 'active' : ''} onClick={() => { setMobileView('chat'); setSidebarTab('chat'); }}>Chat</button>
+        <button type="button" className={mobileView === 'ask' ? 'active' : ''} onClick={() => { setMobileView('ask'); setSidebarTab('ask'); }}>Ask</button>
+      </nav>
+      <section className={'match-workspace mobile-' + mobileView} aria-label="Live match centre">
+        <div className="match-main">
+          <section className="prediction-panel prediction-strip">
+            <div className="prediction-strip-heading"><div><span className="eyebrow">FAN PREDICTION / INNINGS {overQuestion?.innings ?? match.innings}</span><h2>{overQuestionPrompt || (predictionData ? 'No upcoming over' : 'Loading the next question…')}</h2></div><span className={'prediction-state ' + (overQuestion?.status === 'open' ? 'open' : 'closed')}>{overQuestion?.status === 'open' ? overQuestion.skipRequested ? 'SKIP AT OVER START' : '10 PTS' : overQuestion?.status === 'locked' ? 'LOCKED' : overQuestion?.status === 'result' ? 'RESULT' : 'CLOSED'}</span></div>
+            {overQuestion?.status === 'open' && !overQuestion.skipRequested && <>
+              <div className={'prediction-options ' + (overQuestion.questionType === 'runs' ? '' : 'yes-no-options')}>
+                {overQuestion.questionType === 'runs' ? OVER_PREDICTION_OPTIONS.map(option => <button key={option} type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ runsBucket: option })}>{option === '16-plus' ? '16+' : option}</button>) : <><button type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ willOccur: true })}>Yes</button><button type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ willOccur: false })}>No</button></>}
+              </div>
+              <button className="prediction-skip" type="button" disabled={predictionBusy} onClick={skipOverQuestion}>Skip this question</button>
+            </>}
+            {overQuestion?.status === 'open' && overQuestion.skipRequested && <p className="prediction-lock-note">Skipped. The next question appears when this over starts.</p>}
+            {overQuestion?.status === 'locked' && <div className="prediction-receipt"><span>Your pick · Locked</span><strong>{overQuestionAnswer}</strong><small>Waiting for over {overQuestion.overNo} to settle</small></div>}
+            {overQuestion?.status === 'result' && <div className={'prediction-outcome ' + (overQuestion.points > 0 ? 'correct' : 'missed')}>{overQuestion.points > 0 ? '+10' : 'Missed'}</div>}
+            {!overQuestion && predictionData && <span className="prediction-closed-copy">No upcoming over remains.</span>}
+            {predictionError && <div className="prediction-error" role="alert">{predictionError}</div>}
+            <div className="mobile-ranks"><strong>Leaderboard</strong>{predictionData?.leaderboard?.slice(0, 3).map(entry => <span key={entry.userId}>{entry.rank}. {entry.name} / {entry.points} pts</span>)}</div>
+          </section>
+          <section className="feed-section match-feed-panel"><div className="feed-title"><div><div className="eyebrow">LIVE FEED</div><h2>Ball by ball</h2></div><button className="commentary-generate" disabled={!aiConfigured || aiBusy} onClick={generateCommentary}>{aiBusy ? 'Working' : 'AI take'}</button></div>
+            {aiCommentary.length > 0 && <article className="commentary-card"><span>COMMENTARY</span><p>{aiCommentary[aiCommentary.length - 1].text}</p></article>}
+            {balls.length === 0 ? <div className="loading-card">Waiting for the first ball...</div> : <div className="ball-feed">{[...balls].slice(-12).reverse().map(ball => <article className="ball-row" key={ball.seq}><span className="ball-over">{ball.over}.{ball.ballInOver}</span><span className={'ball-result ' + ball.kind}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span><span className="ball-copy"><strong>{ball.text}</strong><small>Delivery #{ball.seq}</small></span></article>)}</div>}
+          </section>
         </div>
-        <form className="chat-form" onSubmit={submitChat}><input aria-label="Chat message" maxLength="500" placeholder="Share your thoughts on the match…" value={chatText} onChange={event => setChatText(event.target.value)} /><button disabled={chatBusy || !chatText.trim()}>{chatBusy ? 'Sending…' : 'Send'}</button></form>
-        {chatError && <div className="prediction-error" role="alert">{chatError}</div>}
-      </section>
-      <section className="ai-panel">
-        <div className="ai-panel-heading"><div><div className="eyebrow">AI MATCH DESK</div><h2>Commentary &amp; Q&amp;A</h2></div><button className="ai-generate" disabled={!aiConfigured || aiBusy} onClick={generateCommentary}>{aiBusy ? 'Generating…' : 'Generate commentary'}</button></div>
-        {!aiConfigured && <p className="ai-config-note">AI is turned off until a Gemini or Groq key is set on the server.</p>}
-        {aiCommentary.length ? <div className="ai-commentary-list">{[...aiCommentary].reverse().map(item => <article key={item.id}><span>DELIVERY #{item.seq}</span><p>{item.text}</p></article>)}</div> : <p className="ai-empty">Generate a short take from the latest score and deliveries.</p>}
-        <form className="ai-question-form" onSubmit={askMatchQuestion}><input aria-label="Ask about the match" maxLength="500" minLength="3" placeholder="Ask about the score, overs, or recent deliveries…" value={aiQuestion} onChange={event => setAiQuestion(event.target.value)} /><button disabled={!aiConfigured || aiQuestionBusy || aiQuestion.trim().length < 3}>{aiQuestionBusy ? 'Thinking…' : 'Ask'}</button></form>
-        {aiAnswer && <div className="ai-answer"><strong>Match answer</strong><p>{aiAnswer}</p></div>}
-        {aiError && <div className="prediction-error" role="alert">{aiError}</div>}
-      </section>
-      <section className="feed-section"><div className="feed-title"><div><div className="eyebrow">BALL BY BALL</div><h2>The latest delivery</h2></div><span className="feed-count">{balls.length} recent balls</span></div>
-        {balls.length === 0 ? <div className="card loading-card">Waiting for the first ball…</div> : <div className="ball-feed">{[...balls].reverse().map(ball => <article className="ball-row" key={ball.seq}><span className="ball-over">{ball.over}.{ball.ballInOver}</span><span className={`ball-result ${ball.kind}`}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span><span className="ball-copy"><strong>{ball.text}</strong><small>Innings {ball.innings} · Delivery #{ball.seq}{!ball.legal && ' · extra delivery'}</small></span></article>)}</div>}
+        <aside className="match-sidebar">
+          <nav className="sidebar-tabs" aria-label="Fan sidebar"><button type="button" className={sidebarTab === 'chat' ? 'active' : ''} onClick={() => setSidebarTab('chat')}>Chat</button><button type="button" className={sidebarTab === 'ask' ? 'active' : ''} onClick={() => setSidebarTab('ask')}>Ask</button><button type="button" className={sidebarTab === 'ranks' ? 'active' : ''} onClick={() => setSidebarTab('ranks')}>Ranks</button></nav>
+          {sidebarTab === 'chat' && <section className="sidebar-panel chat-sidebar" aria-label="Live fan chat"><div className="chat-sidebar-heading"><div><span className="chat-live-dot"/><h2>Match chat</h2></div><span>{chatMessages.length} here</span></div><div className="chat-messages" aria-live="polite">{chatMessages.length === 0 ? <p className="chat-empty">No messages yet. Start the conversation.</p> : chatMessages.map(message => <article className="chat-message" key={message.id}><div><strong>{message.userName}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></div><p>{message.text}</p>{user.role === 'admin' && <button className="chat-remove" onClick={() => removeChatMessage(message.id)} aria-label={'Remove message from ' + message.userName}>Remove</button>}</article>)}</div><form className="chat-form" onSubmit={submitChat}><input aria-label="Chat message" maxLength="500" placeholder="Say something..." value={chatText} onChange={event => setChatText(event.target.value)} /><button disabled={chatBusy || !chatText.trim()}>{chatBusy ? 'Sending' : 'Send'}</button></form>{chatError && <div className="prediction-error" role="alert">{chatError}</div>}</section>}
+          {sidebarTab === 'ask' && <section className="sidebar-panel ask-panel"><div className="eyebrow">AI MATCH DESK</div><h2>Ask about the match</h2>{!aiConfigured && <p className="ai-config-note">AI is off until a Gemini or Groq key is set on the server.</p>}<div className="question-suggestions" aria-label="Suggested questions">{MATCH_QUESTION_SUGGESTIONS.map(suggestion => <button key={suggestion} type="button" disabled={!aiConfigured || aiQuestionBusy} onClick={() => askMatchQuestion(null, suggestion)}>{suggestion}</button>)}</div><form className="ai-question-form" onSubmit={askMatchQuestion}><input aria-label="Ask about the match" maxLength="500" minLength="3" placeholder="Ask about score or recent balls" value={aiQuestion} onChange={event => setAiQuestion(event.target.value)} /><button disabled={!aiConfigured || aiQuestionBusy || aiQuestion.trim().length < 3}>{aiQuestionBusy ? 'Thinking' : 'Ask'}</button></form>{aiAnswer && <div className="ai-answer"><strong>Answer</strong><p>{aiAnswer}</p></div>}{aiError && <div className="prediction-error" role="alert">{aiError}</div>}</section>}
+          {sidebarTab === 'ranks' && <section className="sidebar-panel ranks-panel"><div className="eyebrow">FAN STANDINGS</div><h2>Leaderboard</h2>{!predictionData?.leaderboard?.length ? <p className="leaderboard-empty">Points show up after an innings ends.</p> : <ol>{predictionData.leaderboard.map(entry => <li key={entry.userId} className={entry.userId === user.id ? 'leaderboard-you' : ''}><span className="rank-number">{String(entry.rank).padStart(2, '0')}</span><strong>{entry.name}{entry.userId === user.id ? ' (you)' : ''}</strong><span>{entry.points} pts</span></li>)}</ol>}</section>}
+        </aside>
       </section>
     </>}
-    <footer>THE GAME NEVER STOPS. NEITHER DO WE.</footer>
   </main>;
 
   return <main className="shell"><header className="brand"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></header><section className="auth-layout"><div className="pitch"><div className="eyebrow">EVERY BALL. EVERY FAN.</div><h1>Stay in the<br /><em>heart of the game.</em></h1><p>Live cricket, sharp insights, and your people in one place.</p><div className="score-sample"><span className="live-dot" /> LIVE MATCH CENTRE <strong>India vs Australia</strong></div></div><div className="card auth-card"><div className="eyebrow">YOUR MATCHDAY, CONNECTED</div><h2>{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h2><p className="muted">{mode === 'signup' ? 'Join the crowd. The next ball is better together.' : 'Sign in to get back to the action.'}</p><form onSubmit={submit}>

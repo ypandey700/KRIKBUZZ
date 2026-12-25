@@ -13,8 +13,15 @@ export function runsBucket(runs) {
 export function overRunsBucket(runs) {
   if (runs <= 5) return '0-5';
   if (runs <= 10) return '6-10';
-  if (runs <= 15) return '11-15';
-  return '16-plus';
+  return '11+';
+}
+
+export function scoreOverBucket(predicted, actual) {
+  if (predicted === '11-15' || predicted === '16-plus') predicted = '11+';
+  if (actual === '11-15' || actual === '16-plus') actual = '11+';
+  if (predicted === actual) return 10;
+  const buckets = ['0-5', '6-10', '11+'];
+  return Math.abs(buckets.indexOf(predicted) - buckets.indexOf(actual)) === 1 ? 3 : 0;
 }
 
 export function nextPredictionOverNo(legalBalls) {
@@ -41,7 +48,7 @@ export async function settleOverPredictions(matchId, inningsNo, overNo, actualRu
   await OverPrediction.bulkWrite(predictions.map(prediction => ({
     updateOne: {
       filter: { _id: prediction._id, settled: false },
-      update: { $set: { settled: true, actualRuns, points: prediction.runsBucket === actualBucket ? 10 : 0 } }
+      update: { $set: { settled: true, actualRuns, points: scoreOverBucket(prediction.runsBucket, actualBucket) } }
     }
   })));
 }
@@ -70,15 +77,15 @@ export async function settleOverQuestions(matchId, inningsNo, overNo, summary, i
     const occurred = targetsCompletedOver
       ? question.questionType === 'wicket' ? Boolean(summary.hasWicket) : question.questionType === 'six' ? Boolean(summary.hasSix) : undefined
       : undefined;
-    const correct = targetsCompletedOver && (question.questionType === 'runs'
-      ? overRunsBucket(actualRuns) === question.runsBucket
+    const points = targetsCompletedOver && (question.questionType === 'runs'
+      ? scoreOverBucket(question.runsBucket, overRunsBucket(actualRuns))
       : occurred === question.willOccur);
     updates.push({
       updateOne: {
         filter: { _id: question._id, active: true, status: 'locked' },
         update: { $set: {
           status: 'result', settled: true, missed: !targetsCompletedOver,
-          actualRuns, occurred, points: correct ? 10 : 0, resultUntil, settledAt: new Date()
+          actualRuns, occurred, points: question.questionType === 'runs' ? points : points ? 10 : 0, resultUntil, settledAt: new Date()
         } }
       }
     });

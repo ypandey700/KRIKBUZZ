@@ -5,7 +5,7 @@ const overPredictionSchema = new mongoose.Schema({
   inningsNo: { type: Number, required: true, min: 1 },
   overNo: { type: Number, required: true, min: 1, max: 20 },
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  runsBucket: { type: String, enum: ['0-5', '6-10', '11-15', '16-plus'], required: true },
+  runsBucket: { type: String, enum: ['0-5', '6-10', '11+'], required: true },
   settled: { type: Boolean, default: false },
   actualRuns: { type: Number, min: 0 },
   points: { type: Number, default: 0, min: 0 }

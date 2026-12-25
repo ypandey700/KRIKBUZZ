@@ -10,13 +10,17 @@ function send(socket, payload) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
 }
 
+function ballMessage(ball) {
+  return { type: 'ball', ...ball, ball };
+}
+
 export function publishBall(ball) {
   const sockets = clients.get(ball.matchId);
   if (!sockets) return;
   for (const client of sockets) {
     if (client.replaying) client.pending.set(ball.seq, ball);
     else if (ball.seq > client.lastSeq) {
-      send(client.socket, { type: 'ball', ball });
+      send(client.socket, ballMessage(ball));
       client.lastSeq = ball.seq;
     }
   }
@@ -58,26 +62,30 @@ export function attachLiveUpdates(server, allowedOrigin) {
     let url;
     try { url = new URL(request.url, 'http://localhost'); }
     catch { socket.destroy(); return; }
-    const match = url.pathname.match(/^\/ws\/matches\/([a-zA-Z0-9_-]+)$/);
-    if (!match || (request.headers.origin && request.headers.origin !== allowedOrigin)) {
+    const legacyMatch = url.pathname.match(/^\/ws\/matches\/([a-zA-Z0-9_-]+)$/);
+    const contractPath = url.pathname === '/ws';
+    const matchId = url.pathname === '/ws' ? url.searchParams.get('matchId') : legacyMatch?.[1];
+    if (!matchId || !/^[a-zA-Z0-9_-]+$/.test(matchId) || (request.headers.origin && request.headers.origin !== allowedOrigin)) {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
     }
     const protocols = (request.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
     const tokenProtocol = protocols.find(value => value.startsWith('krikbuzz-token.'));
-    if (!protocols.includes('krikbuzz') || !tokenProtocol) {
+    if (!contractPath && (!protocols.includes('krikbuzz') || !tokenProtocol)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
     }
-    const token = tokenProtocol.slice('krikbuzz-token.'.length);
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const session = await Session.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select('_id');
-    if (!session) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
+    if (tokenProtocol) {
+      const token = tokenProtocol.slice('krikbuzz-token.'.length);
+      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      const session = await Session.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select('_id');
+      if (!session) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
     }
     const rawSince = url.searchParams.get('since') || '0';
     const since = Number(rawSince);
@@ -87,7 +95,7 @@ export function attachLiveUpdates(server, allowedOrigin) {
       return;
     }
     wss.handleUpgrade(request, socket, head, ws => {
-      wss.emit('connection', ws, { matchId: match[1], since });
+      wss.emit('connection', ws, { matchId, since });
     });
       } catch (error) {
         console.error('WebSocket upgrade failed:', error.message);
@@ -117,7 +125,7 @@ export function attachLiveUpdates(server, allowedOrigin) {
       for (const ball of replay) {
         if (socket.readyState !== WebSocket.OPEN) return;
         const { _id, matchId: _matchId, ...publicBall } = ball;
-        send(socket, { type: 'ball', ball: publicBall });
+        send(socket, ballMessage(publicBall));
         client.lastSeq = ball.seq;
       }
       const queued = [...client.pending.values()].sort((a, b) => a.seq - b.seq);
@@ -125,7 +133,7 @@ export function attachLiveUpdates(server, allowedOrigin) {
       client.replaying = false;
       for (const ball of queued) {
         if (ball.seq <= client.lastSeq) continue;
-        send(socket, { type: 'ball', ball });
+        send(socket, ballMessage(ball));
         client.lastSeq = ball.seq;
       }
       send(socket, { type: 'ready', sequence: client.lastSeq });

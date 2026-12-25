@@ -5,6 +5,7 @@ import Match from '../models/Match.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { publishChat } from '../services/liveUpdates.js';
 import { isChatMessageBlocked } from '../services/chatModeration.js';
+import { consumeChatRateLimit } from '../services/chatRateLimit.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -35,8 +36,7 @@ router.post('/:matchId', async (req, res, next) => {
     if (!match) return res.status(404).json({ error: 'Match not found' });
     const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
     if (!text || text.length > 500) return res.status(400).json({ error: 'Message must be between 1 and 500 characters' });
-    const recentMessage = await ChatMessage.exists({ matchId: match.id, user: req.user._id, createdAt: { $gte: new Date(Date.now() - 1500) } });
-    if (recentMessage) return res.status(429).json({ error: 'Wait a moment before sending another message' });
+    if (!consumeChatRateLimit(match.id, req.user.id)) return res.status(429).json({ error: 'Limit is 5 messages per 10 seconds' });
     if (await isChatMessageBlocked(text)) return res.status(422).json({ error: 'Message blocked by moderation' });
     const message = await ChatMessage.create({ matchId: match.id, user: req.user._id, userName: req.user.name, text });
     const publicMessage = presentMessage(message);

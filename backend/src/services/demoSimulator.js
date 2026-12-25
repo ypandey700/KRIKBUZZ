@@ -3,6 +3,7 @@ import Ball from '../models/Ball.js';
 import OverQuestion from '../models/OverQuestion.js';
 import { publishBall, publishMatch } from './liveUpdates.js';
 import { settlePredictions, settleOverEventPredictions, settleOverPredictions, settleOverQuestions } from './predictionScoring.js';
+import { queueBallCommentary } from './automaticCommentary.js';
 
 const MAX_LEGAL_BALLS = 120;
 
@@ -51,6 +52,7 @@ export async function simulateDemoBall() {
     { $set: { active: false, status: 'skipped' } }
   );
   await Ball.create({ matchId: 'demo', seq, innings: current.innings, inningsNo: current.inningsNo, ...event });
+  queueBallCommentary({ matchId: 'demo', seq, innings: current.innings, inningsNo: current.inningsNo, ...event });
   const overEnded = event.legal && nextInningsBalls % 6 === 0;
   const inningsEnded = nextInningsBalls >= MAX_LEGAL_BALLS || nextWickets >= 10;
   if (overEnded || inningsEnded) {

@@ -10,7 +10,7 @@ const overQuestionSchema = new mongoose.Schema({
   status: { type: String, enum: ['open', 'locked', 'result', 'skipped'], default: 'open', required: true },
   active: { type: Boolean, default: true, required: true },
   skipRequested: { type: Boolean, default: false },
-  runsBucket: { type: String, enum: ['0-5', '6-10', '11-15', '16-plus'] },
+  runsBucket: { type: String, enum: ['0-5', '6-10', '11+'] },
   willOccur: { type: Boolean },
   actualRuns: { type: Number, min: 0 },
   occurred: { type: Boolean },

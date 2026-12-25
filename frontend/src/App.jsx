@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000' : window.location.origin);
-const OVER_PREDICTION_OPTIONS = ['0-5', '6-10', '11-15', '16-plus'];
+const OVER_PREDICTION_OPTIONS = ['0-5', '6-10', '11+'];
 const MATCH_QUESTION_SUGGESTIONS = [
   'What is the current score?',
   'What happened in the last over?',
@@ -302,7 +302,7 @@ export default function App() {
         ? `Will there be a six in over ${overQuestion.overNo}?`
         : null;
   const overQuestionAnswer = overQuestion?.questionType === 'runs'
-    ? overQuestion.runsBucket === '16-plus' ? '16+' : overQuestion.runsBucket
+    ? overQuestion.runsBucket
     : overQuestion?.willOccur === true ? 'Yes' : overQuestion?.willOccur === false ? 'No' : null;
   if (user) return <main className="shell match-shell">
     <header className="brand match-nav"><div className="brand-lockup"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></div><div className="nav-user"><span>{user.name}</span><button onClick={logout}>Sign out</button></div></header>
@@ -329,13 +329,13 @@ export default function App() {
             <div className="prediction-strip-heading"><div><span className="eyebrow">FAN PREDICTION / INNINGS {overQuestion?.innings ?? match.innings}</span><h2>{overQuestionPrompt || (predictionData ? 'No upcoming over' : 'Loading the next question…')}</h2></div><span className={'prediction-state ' + (overQuestion?.status === 'open' ? 'open' : 'closed')}>{overQuestion?.status === 'open' ? overQuestion.skipRequested ? 'SKIP AT OVER START' : '10 PTS' : overQuestion?.status === 'locked' ? 'LOCKED' : overQuestion?.status === 'result' ? 'RESULT' : 'CLOSED'}</span></div>
             {overQuestion?.status === 'open' && !overQuestion.skipRequested && <>
               <div className={'prediction-options ' + (overQuestion.questionType === 'runs' ? '' : 'yes-no-options')}>
-                {overQuestion.questionType === 'runs' ? OVER_PREDICTION_OPTIONS.map(option => <button key={option} type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ runsBucket: option })}>{option === '16-plus' ? '16+' : option}</button>) : <><button type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ willOccur: true })}>Yes</button><button type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ willOccur: false })}>No</button></>}
+                {overQuestion.questionType === 'runs' ? OVER_PREDICTION_OPTIONS.map(option => <button key={option} type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ runsBucket: option })}>{option}</button>) : <><button type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ willOccur: true })}>Yes</button><button type="button" disabled={predictionBusy} onClick={() => submitOverQuestion({ willOccur: false })}>No</button></>}
               </div>
               <button className="prediction-skip" type="button" disabled={predictionBusy} onClick={skipOverQuestion}>Skip this question</button>
             </>}
             {overQuestion?.status === 'open' && overQuestion.skipRequested && <p className="prediction-lock-note">Skipped. The next question appears when this over starts.</p>}
             {overQuestion?.status === 'locked' && <div className="prediction-receipt"><span>Your pick · Locked</span><strong>{overQuestionAnswer}</strong><small>Waiting for over {overQuestion.overNo} to settle</small></div>}
-            {overQuestion?.status === 'result' && <div className={'prediction-outcome ' + (overQuestion.points > 0 ? 'correct' : 'missed')}>{overQuestion.points > 0 ? '+10' : 'Missed'}</div>}
+            {overQuestion?.status === 'result' && <div className={'prediction-outcome ' + (overQuestion.points > 0 ? 'correct' : 'missed')}>{overQuestion.points > 0 ? `+${overQuestion.points}` : 'Missed'}</div>}
             {!overQuestion && predictionData && <span className="prediction-closed-copy">No upcoming over remains.</span>}
             {predictionError && <div className="prediction-error" role="alert">{predictionError}</div>}
             <div className="mobile-ranks"><strong>Leaderboard</strong>{predictionData?.leaderboard?.slice(0, 3).map(entry => <span key={entry.userId}>{entry.rank}. {entry.name} / {entry.points} pts</span>)}</div>

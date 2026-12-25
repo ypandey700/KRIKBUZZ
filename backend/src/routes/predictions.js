@@ -6,10 +6,10 @@ import OverPrediction from '../models/OverPrediction.js';
 import OverEventPrediction from '../models/OverEventPrediction.js';
 import OverQuestion from '../models/OverQuestion.js';
 import { requireAuth } from '../middleware/auth.js';
-import { nextPredictionOverNo, overRunsBucket } from '../services/predictionScoring.js';
+import { nextPredictionOverNo, overRunsBucket, scoreOverBucket } from '../services/predictionScoring.js';
 
 const router = Router();
-const validOverBuckets = new Set(['0-5', '6-10', '11-15', '16-plus']);
+const validOverBuckets = new Set(['0-5', '6-10', '11+']);
 const validQuestionId = value => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
 
 async function leaderboardRows(model, matchId) {
@@ -104,8 +104,8 @@ async function settleLockedQuestion(matchId, question, summary) {
   const occurred = question.questionType === 'wicket' ? Boolean(summary.hasWicket)
     : question.questionType === 'six' ? Boolean(summary.hasSix)
       : undefined;
-  const correct = hasDelivery && (question.questionType === 'runs'
-    ? overRunsBucket(summary.runs) === question.runsBucket
+  const points = hasDelivery && (question.questionType === 'runs'
+    ? scoreOverBucket(question.runsBucket, overRunsBucket(summary.runs))
     : occurred === question.willOccur);
   return OverQuestion.findOneAndUpdate(
     { _id: question._id, matchId, active: true, status: 'locked' },
@@ -113,7 +113,7 @@ async function settleLockedQuestion(matchId, question, summary) {
       status: 'result', settled: true, missed: !hasDelivery,
       actualRuns: hasDelivery ? summary.runs : undefined,
       occurred: hasDelivery ? occurred : undefined,
-      points: correct ? 10 : 0,
+      points: question.questionType === 'runs' ? points || 0 : points ? 10 : 0,
       resultUntil: new Date(Date.now() + 3000),
       settledAt: new Date()
     } },

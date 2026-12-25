@@ -24,6 +24,13 @@ export default function App() {
   const [chatText, setChatText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [aiCommentary, setAiCommentary] = useState([]);
+  const [aiConfigured, setAiConfigured] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiAnswer, setAiAnswer] = useState('');
+  const [aiQuestionBusy, setAiQuestionBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
   const lastSeq = useRef(0);
 
   useEffect(() => {
@@ -68,6 +75,9 @@ export default function App() {
             setChatMessages(previous => [...previous.filter(item => item.id !== message.message.id), message.message].slice(-50));
           }
           if (message.type === 'chat:delete') setChatMessages(previous => previous.filter(item => item.id !== message.messageId));
+          if (message.type === 'commentary') {
+            setAiCommentary(previous => [...previous.filter(item => item.id !== message.commentary.id), message.commentary].slice(-10));
+          }
           if (message.type === 'error') setMatchError(message.error);
         };
         socket.onerror = () => socket.close();
@@ -106,6 +116,20 @@ export default function App() {
         }
       })
       .catch(err => { if (active) setChatError(err.message || 'Could not load fan chat'); });
+    return () => { active = false; };
+  }, [user, match?.id]);
+
+  useEffect(() => {
+    if (!user || !match?.id) return;
+    let active = true;
+    const token = localStorage.getItem('krikbuzz_token');
+    fetch(`${API}/api/ai/${match.id}/commentary`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load AI commentary');
+        if (active) { setAiCommentary(data.commentary); setAiConfigured(data.configured); setAiError(''); }
+      })
+      .catch(err => { if (active) setAiError(err.message || 'Could not load AI commentary'); });
     return () => { active = false; };
   }, [user, match?.id]);
 
@@ -171,6 +195,39 @@ export default function App() {
     } catch (err) { setChatError(err.message || 'Could not remove message'); }
   }
 
+  async function generateCommentary() {
+    if (!match || aiBusy || !aiConfigured) return;
+    setAiBusy(true);
+    setAiError('');
+    try {
+      const token = localStorage.getItem('krikbuzz_token');
+      const response = await fetch(`${API}/api/ai/${match.id}/commentary`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not generate commentary');
+      setAiCommentary(previous => [...previous.filter(item => item.id !== data.commentary.id), data.commentary].slice(-10));
+    } catch (err) { setAiError(err.message || 'Could not generate commentary'); }
+    finally { setAiBusy(false); }
+  }
+
+  async function askMatchQuestion(event) {
+    event.preventDefault();
+    const question = aiQuestion.trim();
+    if (!match || !aiConfigured || aiQuestionBusy || question.length < 3) return;
+    setAiQuestionBusy(true);
+    setAiError('');
+    try {
+      const token = localStorage.getItem('krikbuzz_token');
+      const response = await fetch(`${API}/api/ai/${match.id}/questions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ question })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not answer that question');
+      setAiAnswer(data.answer);
+    } catch (err) { setAiError(err.message || 'Could not answer that question'); }
+    finally { setAiQuestionBusy(false); }
+  }
+
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
@@ -191,7 +248,7 @@ export default function App() {
   async function logout() {
     const token = localStorage.getItem('krikbuzz_token');
     try { await fetch(`${API}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }); }
-    finally { localStorage.removeItem('krikbuzz_token'); setUser(null); setMatch(null); setBalls([]); setChatMessages([]); setChatText(''); }
+    finally { localStorage.removeItem('krikbuzz_token'); setUser(null); setMatch(null); setBalls([]); setChatMessages([]); setChatText(''); setAiCommentary([]); setAiAnswer(''); }
   }
 
   const predictionOpen = Boolean(predictionData?.predictionOpen && (match?.score?.legalBalls ?? 0) < 30);
@@ -236,6 +293,14 @@ export default function App() {
         </div>
         <form className="chat-form" onSubmit={submitChat}><input aria-label="Chat message" maxLength="500" placeholder="Share your thoughts on the match…" value={chatText} onChange={event => setChatText(event.target.value)} /><button disabled={chatBusy || !chatText.trim()}>{chatBusy ? 'Sending…' : 'Send'}</button></form>
         {chatError && <div className="prediction-error" role="alert">{chatError}</div>}
+      </section>
+      <section className="ai-panel">
+        <div className="ai-panel-heading"><div><div className="eyebrow">AI MATCH DESK</div><h2>Commentary &amp; Q&amp;A</h2></div><button className="ai-generate" disabled={!aiConfigured || aiBusy} onClick={generateCommentary}>{aiBusy ? 'Generating…' : 'Generate commentary'}</button></div>
+        {!aiConfigured && <p className="ai-config-note">AI is turned off until a Gemini or Groq key is set on the server.</p>}
+        {aiCommentary.length ? <div className="ai-commentary-list">{[...aiCommentary].reverse().map(item => <article key={item.id}><span>DELIVERY #{item.seq}</span><p>{item.text}</p></article>)}</div> : <p className="ai-empty">Generate a short take from the latest score and deliveries.</p>}
+        <form className="ai-question-form" onSubmit={askMatchQuestion}><input aria-label="Ask about the match" maxLength="500" minLength="3" placeholder="Ask about the score, overs, or recent deliveries…" value={aiQuestion} onChange={event => setAiQuestion(event.target.value)} /><button disabled={!aiConfigured || aiQuestionBusy || aiQuestion.trim().length < 3}>{aiQuestionBusy ? 'Thinking…' : 'Ask'}</button></form>
+        {aiAnswer && <div className="ai-answer"><strong>Match answer</strong><p>{aiAnswer}</p></div>}
+        {aiError && <div className="prediction-error" role="alert">{aiError}</div>}
       </section>
       <section className="feed-section"><div className="feed-title"><div><div className="eyebrow">BALL BY BALL</div><h2>The latest delivery</h2></div><span className="feed-count">{balls.length} recent balls</span></div>
         {balls.length === 0 ? <div className="card loading-card">Waiting for the first ball…</div> : <div className="ball-feed">{[...balls].reverse().map(ball => <article className="ball-row" key={ball.seq}><span className="ball-over">{ball.over}.{ball.ballInOver}</span><span className={`ball-result ${ball.kind}`}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span><span className="ball-copy"><strong>{ball.text}</strong><small>Innings {ball.innings} · Delivery #{ball.seq}{!ball.legal && ' · extra delivery'}</small></span></article>)}</div>}

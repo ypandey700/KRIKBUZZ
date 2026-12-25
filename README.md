@@ -44,6 +44,10 @@ Prediction routes require a bearer session. `GET /api/predictions/:matchId` retu
 
 All chat routes require a bearer session. `GET /api/chat/:matchId` returns the latest 50 messages, `POST /api/chat/:matchId` accepts `{ "text": "..." }` with a 500-character limit, and `DELETE /api/chat/:matchId/:messageId` is available to admins for moderation. Chat additions and removals are broadcast over the match WebSocket.
 
+## AI match desk
+
+AI routes require a bearer session. Gemini Flash-Lite is the primary provider, and Groq is tried if Gemini fails. Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (default `gemini-3.1-flash-lite`); set `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `openai/gpt-oss-20b`) for fallback. `GET /api/ai/:matchId/commentary` returns recent generated commentary. `POST /api/ai/:matchId/commentary` creates one short update for the latest delivery and broadcasts it to match WebSocket clients. `POST /api/ai/:matchId/questions` accepts `{ "question": "..." }` and answers from the current score and latest deliveries. Commentary and questions are on demand; they do not make model calls when the page loads. Without either key, AI endpoints return 503 and the UI explains how to enable them.
+
 Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in MongoDB and expire after 14 days. Authenticated routes use server-side session and role middleware.
 
 ## Feature sequence
@@ -53,7 +57,7 @@ Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in Mong
 - [x] WebSocket replay and fan-out (M3)
 - [x] Predictions and leaderboard (M4)
 - [x] Fan chat and moderation (M5)
-- [ ] AI commentary and match Q&A (M6)
+- [x] AI commentary and match Q&A (M6)
 - [ ] Remaining product quality, deployment, and engineering docs (M7)
 
 The `demo` match is seeded on server startup and keeps generating a ball every two seconds. Ball history expires after seven days. The client loads the initial match over HTTP, then receives up to the latest 30 ball events and live score and chat updates over WebSocket.

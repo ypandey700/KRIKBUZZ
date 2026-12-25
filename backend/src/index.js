@@ -1,19 +1,27 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { createServer } from 'node:http';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import authRoutes from './routes/auth.js';
 import matchRoutes from './routes/matches.js';
 import predictionRoutes from './routes/predictions.js';
 import chatRoutes from './routes/chat.js';
+import aiRoutes from './routes/ai.js';
 import { ensureDemoMatch, startDemoSimulator } from './services/demoSimulator.js';
 import User from './models/User.js';
 import Ball from './models/Ball.js';
 import Prediction from './models/Prediction.js';
 import ChatMessage from './models/ChatMessage.js';
+import AiCommentary from './models/AiCommentary.js';
 import { attachLiveUpdates } from './services/liveUpdates.js';
+
+const backendDirectory = dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: resolve(backendDirectory, '../../.env') });
+dotenv.config({ path: resolve(backendDirectory, '../.env') });
 
 const app = express();
 const server = createServer(app);
@@ -28,6 +36,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/matches', matchRoutes);
 app.use('/api/predictions', predictionRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/ai', aiRoutes);
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((error, _req, res, _next) => {
   console.error(error);
@@ -52,6 +61,7 @@ try {
   await Ball.createIndexes();
   await Prediction.createIndexes();
   await ChatMessage.createIndexes();
+  await AiCommentary.createIndexes();
   await bootstrapAdmin();
   await ensureDemoMatch();
   startDemoSimulator();

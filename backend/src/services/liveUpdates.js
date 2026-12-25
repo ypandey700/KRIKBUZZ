@@ -28,10 +28,14 @@ export function publishMatch(match) {
   for (const client of sockets) send(client.socket, { type: 'match', match });
 }
 
-export function publishChat(matchId, payload) {
+export function publishMatchEvent(matchId, payload) {
   const sockets = clients.get(matchId);
   if (!sockets) return;
   for (const client of sockets) send(client.socket, payload);
+}
+
+export function publishChat(matchId, payload) {
+  publishMatchEvent(matchId, payload);
 }
 
 function presentMatch(match) {

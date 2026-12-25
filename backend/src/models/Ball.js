@@ -1,0 +1,20 @@
+import mongoose from 'mongoose';
+
+const ballSchema = new mongoose.Schema({
+  matchId: { type: String, required: true, index: true },
+  seq: { type: Number, required: true },
+  innings: { type: Number, required: true },
+  over: { type: Number, required: true },
+  ballInOver: { type: Number, required: true },
+  legal: { type: Boolean, required: true },
+  batterRuns: { type: Number, required: true, min: 0 },
+  extras: { type: Number, default: 0, min: 0 },
+  totalRuns: { type: Number, required: true, min: 0 },
+  wicket: { type: Boolean, default: false },
+  kind: { type: String, required: true },
+  text: { type: String, required: true }
+}, { timestamps: true, versionKey: false });
+
+ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
+
+export default mongoose.model('Ball', ballSchema);

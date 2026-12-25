@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
@@ -8,6 +8,10 @@ export default function App() {
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [match, setMatch] = useState(null);
+  const [balls, setBalls] = useState([]);
+  const [matchError, setMatchError] = useState('');
+  const lastSeq = useRef(0);
 
   useEffect(() => {
     const token = localStorage.getItem('krikbuzz_token');
@@ -17,6 +21,37 @@ export default function App() {
       .then(value => { if (value) setUser(value); else localStorage.removeItem('krikbuzz_token'); })
       .catch(() => setError('Could not connect to the API. Check that the server is running.'));
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    async function refreshMatch() {
+      try {
+        const [matchResponse, ballResponse] = await Promise.all([
+          fetch(`${API}/api/matches`),
+          fetch(`${API}/api/matches/demo/balls?since=${lastSeq.current}`)
+        ]);
+        if (!matchResponse.ok || !ballResponse.ok) throw new Error('Live match data is not available yet.');
+        const matchData = await matchResponse.json();
+        const ballData = await ballResponse.json();
+        if (!active) return;
+        setMatch(matchData.matches.find(item => item.id === 'demo') || null);
+        if (ballData.balls.length) {
+          const newLastSeq = ballData.balls[ballData.balls.length - 1].seq;
+          lastSeq.current = Math.max(lastSeq.current, newLastSeq);
+          setBalls(previous => [...previous, ...ballData.balls]
+            .filter((ball, index, all) => all.findIndex(item => item.seq === ball.seq) === index)
+            .sort((a, b) => a.seq - b.seq).slice(-30));
+        }
+        setMatchError('');
+      } catch (err) { if (active) setMatchError(err.message || 'Could not load live match data.'); }
+    }
+    lastSeq.current = 0;
+    setBalls([]);
+    refreshMatch();
+    const timer = setInterval(refreshMatch, 1800);
+    return () => { active = false; clearInterval(timer); };
+  }, [user]);
 
   async function submit(event) {
     event.preventDefault();
@@ -38,12 +73,28 @@ export default function App() {
   async function logout() {
     const token = localStorage.getItem('krikbuzz_token');
     try { await fetch(`${API}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }); }
-    finally { localStorage.removeItem('krikbuzz_token'); setUser(null); }
+    finally { localStorage.removeItem('krikbuzz_token'); setUser(null); setMatch(null); setBalls([]); }
   }
 
-  if (user) return <main className="shell"><header className="brand"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></header><section className="welcome card"><div className="eyebrow">YOUR MATCHDAY STARTS HERE</div><h1>Welcome, {user.name}.</h1><p>You’re signed in as a <strong>{user.role}</strong>. Your live match centre is coming in the next feature.</p><button className="secondary" onClick={logout}>Sign out</button></section></main>;
+  if (user) return <main className="shell match-shell">
+    <header className="brand match-nav"><div className="brand-lockup"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></div><div className="nav-user"><span>{user.name}</span><button onClick={logout}>Sign out</button></div></header>
+    <div className="match-heading"><div><div className="eyebrow">YOUR LIVE MATCH CENTRE</div><h1>Match day, <em>in motion.</em></h1></div><div className="live-label"><span className="live-dot" /> LIVE DEMO</div></div>
+    {matchError && <div className="error match-error" role="alert">{matchError}</div>}
+    {!match && !matchError ? <section className="card loading-card">Loading the live match…</section> : match && <>
+      <section className="scoreboard card">
+        <div className="score-topline"><span>DEMO MATCH</span><span>INNINGS {match.innings}</span></div>
+        <div className="teams-line"><div className={match.battingTeam === match.homeTeam ? 'batting' : ''}><span className="team-flag">IND</span><strong>India</strong>{match.battingTeam === match.homeTeam && <small>BATTING</small>}</div><span className="versus">VS</span><div className={match.battingTeam === match.awayTeam ? 'batting' : ''}><span className="team-flag aussie">AUS</span><strong>Australia</strong>{match.battingTeam === match.awayTeam && <small>BATTING</small>}</div></div>
+        <div className="score-main"><div><span className="score-team">{match.battingTeam}</span><strong>{match.score.runs}<i>/</i>{match.score.wickets}</strong><span className="overs">Overs {match.score.overs}</span></div><div className="score-stats"><div><span>RUN RATE</span><strong>{match.score.runRate.toFixed(2)}</strong></div><div><span>LEGAL BALLS</span><strong>{match.score.legalBalls}</strong></div></div></div>
+        {match.previousInnings && <div className="previous-innings">Previous innings · {match.previousInnings.battingTeam} {match.previousInnings.runs}/{match.previousInnings.wickets} ({Math.floor(match.previousInnings.legalBalls / 6)}.{match.previousInnings.legalBalls % 6} overs)</div>}
+      </section>
+      <section className="feed-section"><div className="feed-title"><div><div className="eyebrow">BALL BY BALL</div><h2>The latest delivery</h2></div><span className="feed-count">{balls.length} recent balls</span></div>
+        {balls.length === 0 ? <div className="card loading-card">Waiting for the first ball…</div> : <div className="ball-feed">{[...balls].reverse().map(ball => <article className="ball-row" key={ball.seq}><span className="ball-over">{ball.over}.{ball.ballInOver}</span><span className={`ball-result ${ball.kind}`}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span><span className="ball-copy"><strong>{ball.text}</strong><small>Innings {ball.innings} · Delivery #{ball.seq}{!ball.legal && ' · extra delivery'}</small></span></article>)}</div>}
+      </section>
+    </>}
+    <footer>THE GAME NEVER STOPS. NEITHER DO WE.</footer>
+  </main>;
 
-  return <main className="shell"><header className="brand"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></header><section className="auth-layout"><div className="pitch"><div className="eyebrow">EVERY BALL. EVERY FAN.</div><h1>Stay in the<br /><em>heart of the game.</em></h1><p>Live cricket, sharp insights, and your people in one place.</p><div className="score-sample"><span className="live-dot" /> LIVE MATCH CENTRE <strong>Coming up next</strong></div></div><div className="card auth-card"><div className="eyebrow">YOUR MATCHDAY, CONNECTED</div><h2>{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h2><p className="muted">{mode === 'signup' ? 'Join the crowd. The next ball is better together.' : 'Sign in to get back to the action.'}</p><form onSubmit={submit}>
+  return <main className="shell"><header className="brand"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></header><section className="auth-layout"><div className="pitch"><div className="eyebrow">EVERY BALL. EVERY FAN.</div><h1>Stay in the<br /><em>heart of the game.</em></h1><p>Live cricket, sharp insights, and your people in one place.</p><div className="score-sample"><span className="live-dot" /> LIVE MATCH CENTRE <strong>India vs Australia</strong></div></div><div className="card auth-card"><div className="eyebrow">YOUR MATCHDAY, CONNECTED</div><h2>{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h2><p className="muted">{mode === 'signup' ? 'Join the crowd. The next ball is better together.' : 'Sign in to get back to the action.'}</p><form onSubmit={submit}>
     {mode === 'signup' && <label>Your name<input autoComplete="name" required maxLength="80" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>}
     <label>Email address<input type="email" autoComplete="email" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label>
     <label>Password<input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} minLength="8" required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label>

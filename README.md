@@ -27,15 +27,19 @@ To provision an administrator, set `KRIKBUZZ_ADMIN_EMAIL` and `KRIKBUZZ_ADMIN_PA
 | `POST` | `/api/auth/login` | Accepts `{ "email", "password" }`; returns a bearer token and user |
 | `GET` | `/api/auth/me` | Requires `Authorization: Bearer <token>`; returns authenticated user and server role |
 | `POST` | `/api/auth/logout` | Requires bearer token and revokes its session |
+| `GET` | `/api/matches` | Returns live matches with runs, wickets, legal-ball overs, and run rate |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Returns every persisted ball with a greater sequence, in order |
 
 Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in MongoDB and expire after 14 days. Authenticated routes use server-side session and role middleware.
 
 ## Feature sequence
 
 - [x] Auth and roles (M1)
-- [ ] Live feed, ball sequencing, and scorecard (M2)
+- [x] Live feed, ball sequencing, and scorecard (M2)
 - [ ] WebSocket replay and fan-out (M3)
 - [ ] Predictions and leaderboard (M4)
 - [ ] Fan chat and moderation (M5)
 - [ ] AI commentary and match Q&A (M6)
 - [ ] Remaining product quality, deployment, and engineering docs (M7)
+
+The `demo` match is seeded on server startup and keeps generating a ball at least every three seconds. The current client refreshes the score and ball feed over HTTP; WebSocket delivery and reconnect fan-out are the next feature.

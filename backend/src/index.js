@@ -4,6 +4,8 @@ import cors from 'cors';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import authRoutes from './routes/auth.js';
+import matchRoutes from './routes/matches.js';
+import { ensureDemoMatch, startDemoSimulator } from './services/demoSimulator.js';
 import User from './models/User.js';
 
 const app = express();
@@ -13,6 +15,7 @@ app.use(express.json({ limit: '16kb' }));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
+app.use('/api/matches', matchRoutes);
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((error, _req, res, _next) => {
   console.error(error);
@@ -35,6 +38,8 @@ async function bootstrapAdmin() {
 try {
   await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/krikbuzz_live');
   await bootstrapAdmin();
+  await ensureDemoMatch();
+  startDemoSimulator();
   app.listen(port, () => console.log(`Krikbuzz API listening on http://localhost:${port}`));
 } catch (error) {
   console.error('Could not start Krikbuzz API:', error.message);

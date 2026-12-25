@@ -1,0 +1,69 @@
+import Match from '../models/Match.js';
+import Ball from '../models/Ball.js';
+
+const MAX_LEGAL_BALLS = 120;
+
+function pickBall(match) {
+  const draw = Math.random();
+  const legalBalls = match.legalBalls;
+  const over = Math.floor(legalBalls / 6);
+  const ballInOver = (legalBalls % 6) + 1;
+  if (draw < 0.045) return { over, ballInOver, legal: false, batterRuns: 0, extras: 1, totalRuns: 1, wicket: false, kind: 'wide', text: 'Wide down the leg side. One extra run.' };
+  if (draw < 0.07) return { over, ballInOver, legal: false, batterRuns: 0, extras: 1, totalRuns: 1, wicket: false, kind: 'no-ball', text: 'No-ball called. One extra run, and the ball will be bowled again.' };
+  const outcome = Math.random();
+  if (outcome < 0.045) return { over, ballInOver, legal: true, batterRuns: 0, extras: 0, totalRuns: 0, wicket: true, kind: 'wicket', text: 'Bowled him! The stumps are disturbed and a wicket falls.' };
+  if (outcome < 0.20) return { over, ballInOver, legal: true, batterRuns: 0, extras: 0, totalRuns: 0, wicket: false, kind: 'dot', text: 'Good line and length. No run from that one.' };
+  if (outcome < 0.53) return { over, ballInOver, legal: true, batterRuns: 1, extras: 0, totalRuns: 1, wicket: false, kind: 'single', text: 'Worked into the gap for a single.' };
+  if (outcome < 0.70) return { over, ballInOver, legal: true, batterRuns: 2, extras: 0, totalRuns: 2, wicket: false, kind: 'two', text: 'They come back for two. Excellent running.' };
+  if (outcome < 0.84) return { over, ballInOver, legal: true, batterRuns: 3, extras: 0, totalRuns: 3, wicket: false, kind: 'three', text: 'Three runs taken with sharp running.' };
+  if (outcome < 0.94) return { over, ballInOver, legal: true, batterRuns: 4, extras: 0, totalRuns: 4, wicket: false, kind: 'four', text: 'Cracked through the covers. Four runs!' };
+  return { over, ballInOver, legal: true, batterRuns: 6, extras: 0, totalRuns: 6, wicket: false, kind: 'six', text: 'Up in the air and over the rope. Six!' };
+}
+
+export async function ensureDemoMatch() {
+  await Match.findByIdAndUpdate('demo', { $setOnInsert: {
+    homeTeam: 'India', awayTeam: 'Australia', battingTeam: 'India', bowlingTeam: 'Australia',
+    innings: 1, sequence: 0, runs: 0, wickets: 0, legalBalls: 0, status: 'live'
+  } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+}
+
+export async function simulateDemoBall() {
+  const current = await Match.findById('demo');
+  if (!current) return;
+
+  const event = pickBall(current);
+  const nextInningsBalls = current.legalBalls + (event.legal ? 1 : 0);
+  const nextRuns = current.runs + event.totalRuns;
+  const nextWickets = current.wickets + (event.wicket ? 1 : 0);
+  const seq = current.sequence + 1;
+  const reserved = await Match.findOneAndUpdate(
+    { _id: 'demo', sequence: current.sequence },
+    { $set: { sequence: seq } },
+    { new: true }
+  );
+  if (!reserved) return;
+
+  await Ball.create({ matchId: 'demo', seq, innings: current.innings, ...event });
+  const inningsEnded = nextInningsBalls >= MAX_LEGAL_BALLS || nextWickets >= 10;
+  if (!inningsEnded) {
+    await Match.updateOne({ _id: 'demo', sequence: seq }, { $set: { runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls } });
+    return;
+  }
+
+  const nextInnings = current.innings === 1 ? 2 : 1;
+  const battingTeam = nextInnings === 1 ? current.homeTeam : current.awayTeam;
+  const bowlingTeam = nextInnings === 1 ? current.awayTeam : current.homeTeam;
+  await Match.updateOne({ _id: 'demo', sequence: seq }, { $set: {
+    innings: nextInnings, battingTeam, bowlingTeam, runs: 0, wickets: 0, legalBalls: 0,
+    previousInnings: { innings: current.innings, battingTeam: current.battingTeam, runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls }
+  } });
+}
+
+export function startDemoSimulator() {
+  const tick = async () => {
+    try { await simulateDemoBall(); }
+    catch (error) { console.error('Demo ball simulation failed:', error.message); }
+    setTimeout(tick, 3000).unref?.();
+  };
+  setTimeout(tick, 3000).unref?.();
+}

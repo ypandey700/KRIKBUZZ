@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000' : window.location.origin);
 const PREDICTION_OPTIONS = [
   { value: 'under-100', label: 'Under 100' },
   { value: '100-149', label: '100–149' },
@@ -17,6 +17,8 @@ export default function App() {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
+  const [connectionStatus, setConnectionStatus] = useState('connecting');
+  const [liveHighlight, setLiveHighlight] = useState(null);
   const [predictionData, setPredictionData] = useState(null);
   const [predictionBusy, setPredictionBusy] = useState(false);
   const [predictionError, setPredictionError] = useState('');
@@ -48,7 +50,9 @@ export default function App() {
     let reconnectTimer;
     let retryDelay = 1000;
     let socket;
+    let highlightTimer;
     lastSeq.current = 0;
+    setConnectionStatus('connecting');
     setBalls([]);
     async function connect() {
       try {
@@ -62,7 +66,7 @@ export default function App() {
         const wsUrl = `${API.replace(/^http/, 'ws')}/ws/matches/demo?since=${lastSeq.current}`;
         const token = localStorage.getItem('krikbuzz_token');
         socket = new WebSocket(wsUrl, ['krikbuzz', `krikbuzz-token.${token || ''}`]);
-        socket.onopen = () => { retryDelay = 1000; setMatchError(''); };
+        socket.onopen = () => { retryDelay = 1000; setConnectionStatus('live'); setMatchError(''); };
         socket.onmessage = event => {
           if (!active) return;
           const message = JSON.parse(event.data);
@@ -70,6 +74,12 @@ export default function App() {
           if (message.type === 'ball' && message.ball.seq > lastSeq.current) {
             lastSeq.current = message.ball.seq;
             setBalls(previous => [...previous, message.ball].slice(-30));
+            if (['wicket', 'four', 'six'].includes(message.ball.kind)) {
+              const label = message.ball.kind === 'wicket' ? 'WICKET' : message.ball.kind.toUpperCase();
+              setLiveHighlight({ label, text: message.ball.text, kind: message.ball.kind });
+              clearTimeout(highlightTimer);
+              highlightTimer = setTimeout(() => setLiveHighlight(null), 3600);
+            }
           }
           if (message.type === 'chat') {
             setChatMessages(previous => [...previous.filter(item => item.id !== message.message.id), message.message].slice(-50));
@@ -83,11 +93,13 @@ export default function App() {
         socket.onerror = () => socket.close();
         socket.onclose = () => {
           if (!active) return;
+          setConnectionStatus('reconnecting');
           reconnectTimer = setTimeout(connect, retryDelay);
           retryDelay = Math.min(retryDelay * 2, 15000);
         };
       } catch (err) {
         if (!active) return;
+        setConnectionStatus('offline');
         setMatchError(err.message || 'Could not load live match data.');
         reconnectTimer = setTimeout(connect, retryDelay);
         retryDelay = Math.min(retryDelay * 2, 15000);
@@ -97,6 +109,7 @@ export default function App() {
     return () => {
       active = false;
       clearTimeout(reconnectTimer);
+      clearTimeout(highlightTimer);
       socket?.close();
     };
   }, [user]);
@@ -254,7 +267,8 @@ export default function App() {
   const predictionOpen = Boolean(predictionData?.predictionOpen && (match?.score?.legalBalls ?? 0) < 30);
   if (user) return <main className="shell match-shell">
     <header className="brand match-nav"><div className="brand-lockup"><span className="mark">K</span><span>KRIKBUZZ <b>LIVE</b></span></div><div className="nav-user"><span>{user.name}</span><button onClick={logout}>Sign out</button></div></header>
-    <div className="match-heading"><div><div className="eyebrow">YOUR LIVE MATCH CENTRE</div><h1>Match day, <em>in motion.</em></h1></div><div className="live-label"><span className="live-dot" /> LIVE DEMO</div></div>
+    <div className="match-heading"><div><div className="eyebrow">YOUR LIVE MATCH CENTRE</div><h1>Match day, <em>in motion.</em></h1></div><div className={`live-label connection-${connectionStatus}`} role="status" aria-live="polite"><span className="live-dot" /> {connectionStatus === 'live' ? 'LIVE' : connectionStatus === 'reconnecting' ? 'RECONNECTING' : connectionStatus === 'offline' ? 'OFFLINE' : 'CONNECTING'}</div></div>
+    {liveHighlight && <div className={`live-highlight highlight-${liveHighlight.kind}`} role={liveHighlight.kind === 'wicket' ? 'alert' : 'status'} aria-live="polite"><strong>{liveHighlight.label}</strong><span>{liveHighlight.text}</span></div>}
     {matchError && <div className="error match-error" role="alert">{matchError}</div>}
     {!match && !matchError ? <section className="card loading-card">Loading the live match…</section> : match && <>
       <section className="scoreboard card">
@@ -273,7 +287,7 @@ export default function App() {
             <strong>{PREDICTION_OPTIONS.find(option => option.value === predictionData.prediction.runsBucket)?.label} runs</strong>
             <small>{predictionData.prediction.settled ? `Final score ${predictionData.prediction.actualRuns} · ${predictionData.prediction.points} points` : 'Locked in · results after the innings'}</small>
           </div> : <div className="prediction-options">
-            {PREDICTION_OPTIONS.map(option => <button key={option.value} disabled={predictionBusy || !predictionOpen} onClick={() => submitPrediction(option.value)}>{option.label}</button>)}
+            {PREDICTION_OPTIONS.map(option => <button key={option.value} disabled={predictionBusy || !predictionOpen || match.score.legalBalls >= 30} onClick={() => submitPrediction(option.value)}>{option.label}</button>)}
           </div>}
           {!predictionData?.prediction && predictionData && !predictionOpen && <small className="prediction-result">Predictions close after 5 overs.</small>}
           {predictionData?.recentResult && !predictionData?.prediction && <small className="prediction-result">Last innings: {predictionData.recentResult.actualRuns} runs · {predictionData.recentResult.points} points</small>}

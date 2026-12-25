@@ -16,6 +16,22 @@ Requirements: Node.js 20 or newer and a running MongoDB instance (local MongoDB 
 
 The React app in `frontend/` runs at `http://localhost:5173`; the API in `backend/` runs at `http://localhost:4000`. To run them separately use `npm run dev:server` and `npm run dev:client`.
 
+## Docker deployment
+
+Docker Compose runs MongoDB, the API, and the built React app. The database stays on the private Compose network and keeps data in the `mongo_data` volume.
+
+1. Copy `.env.example` to `.env`. Leave the AI keys blank to run without AI, or add provider keys for the AI match desk.
+2. For the Compose app, set `CLIENT_ORIGIN=http://localhost:8080` in `.env`. Set `KRIKBUZZ_ADMIN_EMAIL` and a private `KRIKBUZZ_ADMIN_PASSWORD` if you want an admin account; leave both blank otherwise.
+3. Build and start the stack:
+
+   ```sh
+   docker compose up --build -d
+   ```
+
+4. Open `http://localhost:8080`. Check `http://localhost:8080/api/health` for the API health response.
+
+The web container serves the production build and proxies `/api` and `/ws` to the API, so the browser uses the same origin for HTTP and WebSocket traffic. For a public host, set `CLIENT_ORIGIN` to the exact HTTPS site origin and put the Compose web service behind an HTTPS reverse proxy. Keep `.env` private and back up the `mongo_data` volume. `docker compose down` keeps database data; `docker compose down -v` deletes it.
+
 To provision an administrator, set `KRIKBUZZ_ADMIN_EMAIL` and `KRIKBUZZ_ADMIN_PASSWORD` in the server environment before starting the API. Public signup always creates a `fan`; clients cannot request the `admin` role.
 
 ## Auth API
@@ -42,7 +58,7 @@ Prediction routes require a bearer session. `GET /api/predictions/:matchId` retu
 
 ## Fan chat API
 
-All chat routes require a bearer session. `GET /api/chat/:matchId` returns the latest 50 messages, `POST /api/chat/:matchId` accepts `{ "text": "..." }` with a 500-character limit, and `DELETE /api/chat/:matchId/:messageId` is available to admins for moderation. Chat additions and removals are broadcast over the match WebSocket.
+All chat routes require a bearer session. `GET /api/chat/:matchId` returns the latest 50 messages, `POST /api/chat/:matchId` accepts `{ "text": "..." }` with a 500-character limit, and `DELETE /api/chat/:matchId/:messageId` is available to admins for moderation. New messages pass a small local insult filter; when a Gemini or Groq key is configured, the server also asks the LLM to check for insults, harassment, hate, threats, and sexual content. If the LLM is unavailable, the local filter remains active. Chat additions and removals are broadcast over the match WebSocket.
 
 ## AI match desk
 
@@ -58,6 +74,6 @@ Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in Mong
 - [x] Predictions and leaderboard (M4)
 - [x] Fan chat and moderation (M5)
 - [x] AI commentary and match Q&A (M6)
-- [ ] Remaining product quality, deployment, and engineering docs (M7)
+- [ ] Product quality, deployment, and engineering docs (M7; Compose baseline and connection feedback are in place)
 
 The `demo` match is seeded on server startup and keeps generating a ball every two seconds. Ball history expires after seven days. The client loads the initial match over HTTP, then receives up to the latest 30 ball events and live score and chat updates over WebSocket.

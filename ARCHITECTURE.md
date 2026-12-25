@@ -4,16 +4,19 @@
 
 ```mermaid
 flowchart LR
-  Fan[Fan browser<br/>React + Vite] -->|HTTPS JSON| Web[Nginx web container]
-  Fan <-->|WSS: match, ball, chat| Web
-  Web -->|/api and /ws proxy| API[Express API + WebSocket hub]
-  API --> DB[(MongoDB)]
+  Fan[Fan browser] -->|Load frontend| UI[React + Vite<br/>Render Static Site or Nginx]
+  Fan -->|HTTPS JSON<br/>direct on Render; proxy in Compose| API[Express API + WebSocket hub]
+  Fan <-->|WSS<br/>direct on Render; proxy in Compose| API
+  API --> DB[(MongoDB<br/>match data and AI usage budget)]
   Sim[Demo ball simulator<br/>one process timer] --> API
-  API -->|on-demand commentary, Q&A, moderation| Models[Gemini, then Groq fallback]
+  API -->|commentary, Q&A, moderation| Models[Gemini Flash-Lite<br/>Groq optional fallback]
 ```
 
-The browser loads the React application and calls the Express API through the
-same-origin Nginx proxy. The API connects to MongoDB and hosts the WebSocket
+In Docker Compose, Nginx serves the React build and proxies `/api` and `/ws`
+to the Express API on the same origin. On Render, the Static Site serves the
+React build and the browser connects directly to the API Web Service using
+build-time `VITE_API_URL`; `CLIENT_ORIGIN` restricts HTTP and WebSocket
+connections to that site. The API connects to MongoDB and hosts the WebSocket
 server. On startup, it ensures the `demo` match exists and starts a simulator
 that attempts to record a delivery every two seconds.
 
@@ -48,15 +51,15 @@ The Express app mounts these route groups:
 
 | Route group | Responsibility |
 | --- | --- |
-| `/api/health` | Process health response. |
+| `GET /api/health` | Process health response. |
 | `/api/auth` | Signup, login, current user, logout. |
-| `/api/matches` | Match list and sequenced ball history. |
-| `/api/matches/:id/predictions` and `/leaderboard` | Contract-compatible over picks and scored standings. |
-| `/api/matches/:id/chat` and `/ask` | Contract-compatible fan chat and grounded Q&A. |
-| `/api/matches/:id/simulate` | Admin-only manual demo delivery. |
-| `/api/predictions` | Active over question, answer/skip, and leaderboard data. |
-| `/api/chat` | Match chat history, posting, and admin deletion. |
-| `/api/ai` | Commentary retrieval/generation and match questions. |
+| `GET /api/matches`, `GET /api/matches/:id/balls` | Match list and sequenced ball history. |
+| `POST /api/matches/:id/predictions`, `GET /api/matches/:id/leaderboard` | Contract-compatible over picks and scored standings. |
+| `POST /api/matches/:id/chat`, `POST /api/matches/:id/ask` | Contract-compatible fan chat and grounded Q&A. |
+| `POST /api/matches/:id/simulate` | Admin-only manual demo delivery. |
+| `GET /api/predictions/:matchId`, `POST /api/predictions/:matchId/over-question`, `POST /api/predictions/:matchId/over-question/skip` | Active over question, answer/skip, and leaderboard data. |
+| `GET`/`POST /api/chat/:matchId`, `DELETE /api/chat/:matchId/:messageId` | Match chat history, posting, and admin deletion. |
+| `GET`/`POST /api/ai/:matchId/commentary`, `POST /api/ai/:matchId/questions` | Commentary retrieval/generation and match questions. |
 
 Authenticated HTTP requests use bearer sessions. Public signup assigns the
 `fan` role; admin provisioning is controlled by server environment variables.

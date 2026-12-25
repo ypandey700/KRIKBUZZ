@@ -28,6 +28,7 @@ that attempts to record a delivery every two seconds.
 | `predictions`, `overPredictions`, `overEventPredictions`, `overQuestions` | Prediction answers and state, linked to match and user; settled entries store points and results. Unique indexes prevent duplicate user picks for the relevant prediction period. |
 | `chatmessages` | Match, user, display name, message text, and timestamp. |
 | `aicommentaries` | Match and ball sequence, generated text, provider/model, and pending/ready state. |
+| `aiusages` | Timestamped automatic-commentary budget reservations, retained for two days by a TTL index. |
 
 ## Live delivery and reconnect flow
 
@@ -77,9 +78,12 @@ moderation fails, the local filter is used.
 Every stored demo delivery is added to an in-process background commentary
 queue. The worker sends only that delivery's stored fields to the provider,
 saves one result per match and sequence, and broadcasts it when ready. This
-work does not block ball publishing. A fan can also request commentary for the
-latest delivery. Match Q&A and moderation can fail or be unavailable when
-providers are not configured.
+work does not block ball publishing. Automatic requests are capped at 10
+generations per rolling 24-hour period by default
+(`AI_AUTO_COMMENTARY_MAX_PER_24H`); failed attempts count toward the cap. A fan
+can also request commentary for the latest delivery. Match Q&A and moderation can fail or be
+unavailable when providers are not configured, and their requests are not part
+of the automatic commentary cap.
 
 ## Trade-offs and scaling
 
@@ -111,3 +115,11 @@ AI provider and admin bootstrap variables. `docker compose up --build -d`
 starts MongoDB, the API, and the Nginx-served frontend. For a public HTTPS
 deployment, set `CLIENT_ORIGIN` to the site origin and terminate TLS at the
 reverse proxy.
+
+## Render deployment
+
+The root `render.yaml` defines a free Node web service for the API and a static
+site for the frontend. The Blueprint connects their public HTTPS URLs through
+`CLIENT_ORIGIN` and build-time `VITE_API_URL`. The MongoDB Atlas URI is entered
+as a private Render environment variable; provider API keys are not stored in
+the Blueprint.

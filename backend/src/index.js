@@ -21,6 +21,7 @@ import OverEventPrediction from './models/OverEventPrediction.js';
 import OverQuestion from './models/OverQuestion.js';
 import ChatMessage from './models/ChatMessage.js';
 import AiCommentary from './models/AiCommentary.js';
+import AiUsage from './models/AiUsage.js';
 import { attachLiveUpdates } from './services/liveUpdates.js';
 
 const backendDirectory = dirname(fileURLToPath(import.meta.url));
@@ -70,6 +71,7 @@ try {
   await OverQuestion.createIndexes();
   await ChatMessage.createIndexes();
   await AiCommentary.createIndexes();
+  await AiUsage.createIndexes();
   await bootstrapAdmin();
   await ensureDemoMatch();
   startDemoSimulator();

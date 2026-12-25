@@ -2,6 +2,8 @@
 
 Krikbuzz Live is a cricket match centre built with MongoDB, Express, React, and Node.js. It includes a looping demo match, sequenced ball history, WebSocket updates, fan predictions, chat moderation, and an AI match desk.
 
+**Live website:** [View Krikbuzz Live](https://krikbuzz-nyjx.onrender.com/)
+
 ## Local setup
 
 Requirements: Node.js 20 or newer and a running MongoDB instance (local MongoDB or an Atlas connection string).

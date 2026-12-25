@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const PREDICTION_OPTIONS = [
+  { value: 'under-100', label: 'Under 100' },
+  { value: '100-149', label: '100–149' },
+  { value: '150-199', label: '150–199' },
+  { value: '200-plus', label: '200+' }
+];
 
 export default function App() {
   const [mode, setMode] = useState('login');
@@ -11,6 +17,9 @@ export default function App() {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
+  const [predictionData, setPredictionData] = useState(null);
+  const [predictionBusy, setPredictionBusy] = useState(false);
+  const [predictionError, setPredictionError] = useState('');
   const lastSeq = useRef(0);
 
   useEffect(() => {
@@ -25,33 +34,82 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     let active = true;
-    async function refreshMatch() {
-      try {
-        const [matchResponse, ballResponse] = await Promise.all([
-          fetch(`${API}/api/matches`),
-          fetch(`${API}/api/matches/demo/balls?since=${lastSeq.current}`)
-        ]);
-        if (!matchResponse.ok || !ballResponse.ok) throw new Error('Live match data is not available yet.');
-        const matchData = await matchResponse.json();
-        const ballData = await ballResponse.json();
-        if (!active) return;
-        setMatch(matchData.matches.find(item => item.id === 'demo') || null);
-        if (ballData.balls.length) {
-          const newLastSeq = ballData.balls[ballData.balls.length - 1].seq;
-          lastSeq.current = Math.max(lastSeq.current, newLastSeq);
-          setBalls(previous => [...previous, ...ballData.balls]
-            .filter((ball, index, all) => all.findIndex(item => item.seq === ball.seq) === index)
-            .sort((a, b) => a.seq - b.seq).slice(-30));
-        }
-        setMatchError('');
-      } catch (err) { if (active) setMatchError(err.message || 'Could not load live match data.'); }
-    }
+    let reconnectTimer;
+    let retryDelay = 1000;
+    let socket;
     lastSeq.current = 0;
     setBalls([]);
-    refreshMatch();
-    const timer = setInterval(refreshMatch, 1800);
-    return () => { active = false; clearInterval(timer); };
+    async function connect() {
+      try {
+        const response = await fetch(`${API}/api/matches`);
+        if (!response.ok) throw new Error('Live match data is not available yet.');
+        const data = await response.json();
+        if (!active) return;
+        setMatch(data.matches.find(item => item.id === 'demo') || null);
+        const wsUrl = `${API.replace(/^http/, 'ws')}/ws/matches/demo?since=${lastSeq.current}`;
+        socket = new WebSocket(wsUrl);
+        socket.onopen = () => { retryDelay = 1000; setMatchError(''); };
+        socket.onmessage = event => {
+          if (!active) return;
+          const message = JSON.parse(event.data);
+          if (message.type === 'match') setMatch(message.match);
+          if (message.type === 'ball' && message.ball.seq > lastSeq.current) {
+            lastSeq.current = message.ball.seq;
+            setBalls(previous => [...previous, message.ball].slice(-30));
+          }
+          if (message.type === 'error') setMatchError(message.error);
+        };
+        socket.onerror = () => socket.close();
+        socket.onclose = () => {
+          if (!active) return;
+          reconnectTimer = setTimeout(connect, retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 15000);
+        };
+      } catch (err) {
+        if (!active) return;
+        setMatchError(err.message || 'Could not load live match data.');
+        reconnectTimer = setTimeout(connect, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 15000);
+      }
+    }
+    connect();
+    return () => {
+      active = false;
+      clearTimeout(reconnectTimer);
+      socket?.close();
+    };
   }, [user]);
+
+  useEffect(() => {
+    if (!user || !match) return;
+    let active = true;
+    const token = localStorage.getItem('krikbuzz_token');
+    fetch(`${API}/api/predictions/${match.id}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load predictions');
+        if (active) { setPredictionData(data); setPredictionError(''); }
+      })
+      .catch(err => { if (active) setPredictionError(err.message || 'Could not load predictions'); });
+    return () => { active = false; };
+  }, [user, match?.id, match?.innings]);
+
+  async function submitPrediction(runsBucket) {
+    if (!match || predictionBusy) return;
+    setPredictionBusy(true);
+    setPredictionError('');
+    try {
+      const token = localStorage.getItem('krikbuzz_token');
+      const response = await fetch(`${API}/api/predictions/${match.id}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ innings: match.innings, runsBucket })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save prediction');
+      setPredictionData(previous => ({ ...previous, prediction: data.prediction }));
+    } catch (err) { setPredictionError(err.message || 'Could not save prediction'); }
+    finally { setPredictionBusy(false); }
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -86,6 +144,28 @@ export default function App() {
         <div className="teams-line"><div className={match.battingTeam === match.homeTeam ? 'batting' : ''}><span className="team-flag">IND</span><strong>India</strong>{match.battingTeam === match.homeTeam && <small>BATTING</small>}</div><span className="versus">VS</span><div className={match.battingTeam === match.awayTeam ? 'batting' : ''}><span className="team-flag aussie">AUS</span><strong>Australia</strong>{match.battingTeam === match.awayTeam && <small>BATTING</small>}</div></div>
         <div className="score-main"><div><span className="score-team">{match.battingTeam}</span><strong>{match.score.runs}<i>/</i>{match.score.wickets}</strong><span className="overs">Overs {match.score.overs}</span></div><div className="score-stats"><div><span>RUN RATE</span><strong>{match.score.runRate.toFixed(2)}</strong></div><div><span>LEGAL BALLS</span><strong>{match.score.legalBalls}</strong></div></div></div>
         {match.previousInnings && <div className="previous-innings">Previous innings · {match.previousInnings.battingTeam} {match.previousInnings.runs}/{match.previousInnings.wickets} ({Math.floor(match.previousInnings.legalBalls / 6)}.{match.previousInnings.legalBalls % 6} overs)</div>}
+      </section>
+      <section className="community-grid">
+        <div className="prediction-panel">
+          <div className="eyebrow">MAKE YOUR CALL · INNINGS {match.innings}</div>
+          <h2>How many will {match.battingTeam} score?</h2>
+          <p>Pick the final innings total. A correct call earns 10 points.</p>
+          {predictionData?.prediction ? <div className="prediction-receipt">
+            <span>Your pick</span>
+            <strong>{PREDICTION_OPTIONS.find(option => option.value === predictionData.prediction.runsBucket)?.label} runs</strong>
+            <small>{predictionData.prediction.settled ? `Final score ${predictionData.prediction.actualRuns} · ${predictionData.prediction.points} points` : 'Locked in · results after the innings'}</small>
+          </div> : <div className="prediction-options">
+            {PREDICTION_OPTIONS.map(option => <button key={option.value} disabled={predictionBusy || !predictionData?.predictionOpen} onClick={() => submitPrediction(option.value)}>{option.label}</button>)}
+          </div>}
+          {predictionData?.recentResult && !predictionData?.prediction && <small className="prediction-result">Last innings: {predictionData.recentResult.actualRuns} runs · {predictionData.recentResult.points} points</small>}
+          {predictionError && <div className="prediction-error" role="alert">{predictionError}</div>}
+        </div>
+        <div className="leaderboard-panel">
+          <div className="eyebrow">FAN STANDINGS</div><h2>Leaderboard</h2>
+          {!predictionData?.leaderboard?.length ? <p className="leaderboard-empty">Points show up after an innings is complete.</p> : <ol>
+            {predictionData.leaderboard.map(entry => <li key={entry.userId} className={entry.userId === user.id ? 'leaderboard-you' : ''}><span className="rank-number">{String(entry.rank).padStart(2, '0')}</span><strong>{entry.name}{entry.userId === user.id ? ' · You' : ''}</strong><span>{entry.points} pts</span></li>)}
+          </ol>}
+        </div>
       </section>
       <section className="feed-section"><div className="feed-title"><div><div className="eyebrow">BALL BY BALL</div><h2>The latest delivery</h2></div><span className="feed-count">{balls.length} recent balls</span></div>
         {balls.length === 0 ? <div className="card loading-card">Waiting for the first ball…</div> : <div className="ball-feed">{[...balls].reverse().map(ball => <article className="ball-row" key={ball.seq}><span className="ball-over">{ball.over}.{ball.ballInOver}</span><span className={`ball-result ${ball.kind}`}>{ball.kind === 'wicket' ? 'W' : ball.kind === 'wide' ? 'WD' : ball.kind === 'no-ball' ? 'NB' : ball.totalRuns}</span><span className="ball-copy"><strong>{ball.text}</strong><small>Innings {ball.innings} · Delivery #{ball.seq}{!ball.legal && ' · extra delivery'}</small></span></article>)}</div>}

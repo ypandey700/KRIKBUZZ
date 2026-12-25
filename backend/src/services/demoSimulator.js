@@ -1,6 +1,7 @@
 import Match from '../models/Match.js';
 import Ball from '../models/Ball.js';
 import { publishBall, publishMatch } from './liveUpdates.js';
+import { settlePredictions } from './predictionScoring.js';
 
 const MAX_LEGAL_BALLS = 120;
 
@@ -60,6 +61,7 @@ export async function simulateDemoBall() {
     innings: nextInnings, battingTeam, bowlingTeam, runs: 0, wickets: 0, legalBalls: 0,
     previousInnings: { innings: current.innings, battingTeam: current.battingTeam, runs: nextRuns, wickets: nextWickets, legalBalls: nextInningsBalls }
   } }, { new: true });
+  await settlePredictions('demo', current.innings, nextRuns);
   publishBall({ matchId: 'demo', seq, innings: current.innings, ...event });
   if (updated) publishMatch(presentMatch(updated));
 }

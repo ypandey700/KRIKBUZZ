@@ -30,7 +30,7 @@ function presentMatch(match) {
   const overs = `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
   const runRate = match.legalBalls ? Number((match.runs * 6 / match.legalBalls).toFixed(2)) : 0;
   return {
-    id: match.id, homeTeam: match.homeTeam, awayTeam: match.awayTeam,
+    id: match.id || String(match._id), homeTeam: match.homeTeam, awayTeam: match.awayTeam,
     battingTeam: match.battingTeam, bowlingTeam: match.bowlingTeam,
     innings: match.innings, sequence: match.sequence,
     score: { runs: match.runs, wickets: match.wickets, legalBalls: match.legalBalls, overs, runRate },

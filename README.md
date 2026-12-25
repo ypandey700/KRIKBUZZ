@@ -30,16 +30,26 @@ To provision an administrator, set `KRIKBUZZ_ADMIN_EMAIL` and `KRIKBUZZ_ADMIN_PA
 | `GET` | `/api/matches` | Returns live matches with runs, wickets, legal-ball overs, and run rate |
 | `GET` | `/api/matches/:id/balls?since=<seq>` | Returns every persisted ball with a greater sequence, in order |
 
+## Live WebSocket API
+
+Connect to `/ws/matches/:id?since=<seq>` using the browser WebSocket protocol. The server sends the current match, then every persisted ball after `since` in sequence order, followed by a `ready` message. New balls and match snapshots are broadcast as they are recorded. Clients should reconnect with the last ball sequence they received; the web client retries with an increasing delay capped at 15 seconds.
+
+Messages are JSON objects with `type` values `match`, `ball`, `ready`, or `error`. A `ball` message contains the same ball fields as the HTTP ball feed. A `match` message contains the same match shape as `GET /api/matches`.
+
+## Predictions API
+
+Prediction routes require a bearer session. `GET /api/predictions/:matchId` returns the signed-in fan's prediction for the current innings, their latest settled result, and the top ten leaderboard. `POST /api/predictions/:matchId` accepts `{ "innings": 1, "runsBucket": "150-199" }`. Each fan can submit one score-range prediction per innings. Correct ranges earn 10 points when the innings ends; the supported ranges are `under-100`, `100-149`, `150-199`, and `200-plus`.
+
 Passwords use bcrypt. Random session tokens are stored as SHA-256 hashes in MongoDB and expire after 14 days. Authenticated routes use server-side session and role middleware.
 
 ## Feature sequence
 
 - [x] Auth and roles (M1)
 - [x] Live feed, ball sequencing, and scorecard (M2)
-- [ ] WebSocket replay and fan-out (M3)
-- [ ] Predictions and leaderboard (M4)
+- [x] WebSocket replay and fan-out (M3)
+- [x] Predictions and leaderboard (M4)
 - [ ] Fan chat and moderation (M5)
 - [ ] AI commentary and match Q&A (M6)
 - [ ] Remaining product quality, deployment, and engineering docs (M7)
 
-The `demo` match is seeded on server startup and keeps generating a ball at least every three seconds. The current client refreshes the score and ball feed over HTTP; WebSocket delivery and reconnect fan-out are the next feature.
+The `demo` match is seeded on server startup and keeps generating a ball at least every three seconds. The client loads the initial match over HTTP, then receives the ball feed and score updates over WebSocket.
